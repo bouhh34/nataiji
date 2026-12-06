@@ -55,7 +55,7 @@ try{
  await context.addCookies([{name:'nataiji_session',value:token,url:base}]);
  const page=await context.newPage();await page.goto(base,{waitUntil:'domcontentloaded'});
  await page.locator('[data-prof-nav="grades"]').waitFor();await page.locator('[data-prof-nav="grades"]').click();
- await page.locator('[data-archive-assignment="math"]').click();await page.locator('#profConfirmArchive').click();
+ await page.locator('#pv2GradeSubjectSelect').selectOption('math');await page.locator('.prof-grade-tools summary').click();await page.locator('#pv2ArchiveAssignment').click();await page.locator('#profConfirmArchive').click();
  await page.locator('[data-restore-assignment="math"]').waitFor({state:'attached'});
  await page.locator('.prof-archive-panel summary').click();
  const fs=await import('node:fs/promises');await fs.mkdir('artifacts/play',{recursive:true});
@@ -63,9 +63,7 @@ try{
  const buttonBox=await page.locator('[data-restore-assignment="math"]').boundingBox(),navBox=await page.locator('.professor-nav').boundingBox();
  assert.ok(buttonBox.y+buttonBox.height<navBox.y,'Final restore action must be above the fixed navigation');
  await page.screenshot({path:'artifacts/play/professor-archive-mobile.png'});
- await page.locator('[data-restore-assignment="math"]').click();await page.locator('#profConfirmArchive').click();await page.locator('[data-grade-id="math"]').waitFor();
- await page.locator('[data-toggle-subjects]').first().click();assert.equal(await page.locator('[data-grade-id="math"]').isVisible(),false);await page.locator('[data-toggle-subjects]').first().click();
- await page.locator('[data-grade-id="math"]').click();await page.locator('.prof-current-term').waitFor();
+ await page.locator('[data-restore-assignment="math"]').click();await page.locator('#profConfirmArchive').click();await page.locator('#pv2GradeSubjectSelect option[value="math"]').waitFor({state:'attached'});await page.locator('#pv2GradeSubjectSelect').selectOption('math');await page.locator('.prof-current-term').waitFor();
  assert.equal(await page.locator('[data-sid="student"][data-exam]').inputValue(),'16');
  await page.locator('[data-prof-nav="students"]').click();
  const sharedManage=await page.evaluate(async()=>{const p=await (await fetch('/api/professor/profile')).json();return p.profile.classes.find(c=>c.id==='owner-class')});assert.equal(sharedManage.sharedClassId,'');
@@ -76,5 +74,5 @@ try{
  await memberPage.locator('[data-manage-class]').first().click();await memberPage.locator('#pv2ManageMembers').click();await memberPage.locator('#profLeaveClass').waitFor();
  assert.ok((await memberPage.locator('.prof-member-row').allTextContents()).some(s=>s.includes('مسؤول القسم')));
  await memberPage.screenshot({path:'artifacts/play/professor-members-mobile.png'});
- console.log('Mobile collaboration controls passed: archive/restore, preserved grades, collapse, current term, participant roles and bottom navigation clearance.');
+ console.log('Mobile collaboration controls passed: archive/restore, preserved grades, direct subject selection, current term, participant roles and bottom navigation clearance.');
 }finally{await browser.close()}

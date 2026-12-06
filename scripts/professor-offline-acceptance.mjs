@@ -15,7 +15,7 @@ try{
  assert.equal((await request('/api/professor/profile','PUT',{profile})).status,200);
  await page.goto(base,{waitUntil:'domcontentloaded'});
  await page.locator('[data-prof-nav="grades"]').click();
- await page.locator('[data-grade-id]').first().click();
+ await page.locator('#pv2GradeSubjectSelect').waitFor({state:'visible'});assert.equal(await page.locator('#pv2GradeSubjectSelect').inputValue(),'offline-a');
  const slow=await context.newCDPSession(page);await slow.send('Network.enable');await slow.send('Network.emulateNetworkConditions',{offline:false,latency:4000,downloadThroughput:2048,uploadThroughput:1024,connectionType:'cellular2g'});const started=Date.now();
  await page.locator('[data-test-index]').first().fill('12');
  await page.locator('[data-exam]').first().fill('14');
@@ -64,7 +64,7 @@ try{
  const saved=(await request('/api/professor/profile')).profile.marks['offline-a'].p0.terms;
  assert.deepEqual(saved['1'],{tests:['0'],exam:'10'});assert.deepEqual(saved['2'],{tests:['15'],exam:'ABSENT'});
  // Concurrent device writes must stop replay and expose a human choice.
- await page.locator('[data-prof-nav="grades"]').click();await page.locator('[data-grade-id]').first().click();
+ await page.locator('[data-prof-nav="grades"]').click();await page.locator('#pv2GradeSubjectSelect').waitFor({state:'visible'});assert.equal(await page.locator('#pv2GradeSubjectSelect').inputValue(),'offline-a');
  await context.setOffline(true);await page.locator('[data-test-index]').first().fill('17');
  assert.equal((await request('/api/professor/assignments/offline-a/grades','PUT',{term:1,rows:[{studentId:'p0',test:'18',exam:'10'}]})).status,200);
  await context.setOffline(false);await page.waitForFunction(()=>document.querySelector('#profSyncStatus')?.dataset.state==='error');
