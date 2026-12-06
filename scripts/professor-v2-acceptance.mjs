@@ -99,8 +99,9 @@ try{
  check('professor can create own subject and class',homeSubjectText.includes('الرياضيات'),homeSubjectText);
  await storeScreenshot('01-teacher-home-ar');
  await page.locator('[data-prof-nav="grades"]').click();
- await page.locator('.prof-v2-assignment').waitFor({state:'visible',timeout:8000});
- const firstAssignmentText=await page.locator('.prof-v2-assignment').innerText();
+ await page.locator('#pv2GradeSubjectSelect').waitFor({state:'visible',timeout:8000});
+ check('grades navigation opens entry directly',await page.locator('#pv2SaveGrades').count()===1&&await page.locator('.prof-v2-assignment').count()===0);
+ const firstAssignmentText=await page.locator('.prof-grade-subject-line').innerText();
  check('official subject coefficient is shown on professor grade card',firstAssignmentText.includes('×6'),firstAssignmentText);
 
  await page.locator('[data-prof-nav="students"]').click();
