@@ -26,7 +26,7 @@ export async function recognizeStudentDocument(image,{env=process.env,fetchImpl=
  const text=gemini?(payload.candidates[0].content?.parts||[]).filter(p=>!p.thought).map(p=>p.text||'').join(''):(payload.output||[]).flatMap(x=>x.content||[]).filter(x=>x.type==='output_text').map(x=>x.text).join('');
  let result;try{result=JSON.parse(text)}catch{throw Object.assign(new Error('vision_invalid_result'),{status:502})}
  if(details){
-  if(!result||!Array.isArray(result.students)||result.students.length>800||result.students.some(st=>!st||typeof st.text!=='string'||!st.text.trim()||st.text.length>160||/[\\r\\n]/.test(st.text)||typeof st.uncertain!=='boolean'||['phone','nns','sex','birthDate'].some(key=>typeof st[key]!=='string'||st[key].length>100||/[\\r\\n]/.test(st[key]))))throw Object.assign(new Error('vision_invalid_result'),{status:502});
+  if(!result||!Array.isArray(result.students)||result.students.length>800||result.students.some(st=>!st||typeof st.text!=='string'||!st.text.trim()||st.text.length>160||/[\r\n]/.test(st.text)||typeof st.uncertain!=='boolean'||['phone','nns','sex','birthDate'].some(key=>typeof st[key]!=='string'||st[key].length>100||/[\r\n]/.test(st[key]))))throw Object.assign(new Error('vision_invalid_result'),{status:502});
   return{students:result.students.map(st=>({text:st.text.trim(),uncertain:st.uncertain,phone:st.phone.trim(),nns:st.nns.trim(),sex:st.sex.trim(),birthDate:st.birthDate.trim()}))};
  }
  if(!result||!Array.isArray(result.names)||result.names.length>800||result.names.some(n=>typeof n.text!=='string'||!n.text.trim()||n.text.length>160||/[\r\n]/.test(n.text)||typeof n.uncertain!=='boolean'))throw Object.assign(new Error('vision_invalid_result'),{status:502});
