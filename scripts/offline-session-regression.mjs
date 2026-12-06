@@ -95,3 +95,15 @@ test('offline login routing never sends saved snapshots as server grade mutation
  context.resetToken=()=> 'reset-token';calls.length=0;
  await context.resumeAtStartup();assert.deepEqual(calls,[['login']]);
  });
+
+test('professor can reopen cached workspace after 30 days',()=>{
+ const f=fixture(),user={id:'month-prof',role:'professor',profileType:'professor'};
+ f.localStorage.setItem('nataiji-active-user',user.id);
+ f.localStorage.setItem('nataiji-professor-profile-v1:'+user.id,JSON.stringify({profile:{classes:[]}}));
+ f.cache.remember(user);
+ const key='nataiji-offline-session-v1',record=JSON.parse(f.entries.get(key));
+ record.verifiedAt=Date.now()-30*24*60*60*1000;
+ f.localStorage.setItem(key,JSON.stringify(record));
+ assert.equal(f.cache.read()?.user.id,user.id);
+ assert.equal(JSON.parse(f.entries.get(key)).verifiedAt,record.verifiedAt);
+});
