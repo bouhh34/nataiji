@@ -93,8 +93,9 @@ function annualSubjectResult(i,j){
 }
 function applyAnnualSubjectColumns(root,i){
   if(!finalTerm()||!root)return;
-  const table=q('table.sheet',root),body=q('tbody',table),head=q('thead',table),subjects=state?.subjects||[];
-  if(!table||!body||!head||!subjects.length)return;
+  const table=q('table.sheet',root);if(!table)return;
+  const body=q('tbody',table),head=q('thead',table),subjects=state?.subjects||[];
+  if(!body||!head||!subjects.length)return;
   table.classList.add('annual-subject-matrix');
   head.innerHTML=`<tr><th dir="rtl">المادة</th><th>معدل الأول<small>T1 /20</small></th><th>معدل الثاني<small>T2 /20</small></th><th>معدل الثالث<small>T3 /20</small></th><th>المعدل السنوي<small>Moy. annuelle /20</small></th><th dir="ltr">Matière</th></tr>`;
   const ts=terms();
@@ -234,5 +235,5 @@ document.addEventListener('click',e=>{if(e.target.closest?.('#showResult,[data-r
 window.addEventListener('beforeprint',()=>patchAll());
 window.addEventListener('DOMContentLoaded',()=>schedule(900));
 setTimeout(()=>schedule(0),0);setTimeout(()=>schedule(1200),1200);
-window.nataijiApplyAnnualReports=patchAll;window.nataijiTermAverage=termAverage;window.nataijiAnnualAverage=annualAverage;window.nataijiAnnualRanks=annualRanks;
+window.nataijiApplyAnnualReports=patchAll;window.nataijiTermAverage=termAverage;window.nataijiAnnualAverage=annualAverage;window.nataijiAnnualRanks=annualRanks;window.nataijiAnnualSubjectValue=annualSubjectValue;window.nataijiAnnualSubjectResult=annualSubjectResult;
 })();
