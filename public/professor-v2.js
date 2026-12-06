@@ -465,20 +465,16 @@ function renderHome(){
  bindTop(el);bindNav(el);requestAnimationFrame(()=>{try{window.scrollTo({top:0,left:0,behavior:'instant'})}catch{window.scrollTo(0,0)}});q('#profGoGrades',el).onclick=()=>{currentView='grades';renderGrades()};q('#profShowAllGrades',el)?.addEventListener('click',()=>{currentView='grades';renderGrades()});q('#profEmptyAdd',el)?.addEventListener('click',openAssignment);q('#profJoinClass',el)?.addEventListener('click',openJoinClass);qa('[data-home-grade-id]',el).forEach(b=>b.onclick=()=>openGrades(b.dataset.homeGradeId))
 }
 
-function renderGrades(){
- currentView='grades';const el=root(),assignments=(profile.assignments||[]).filter(a=>!a.archived);
- const groups=displayClasses().filter(cls=>assignments.some(a=>String(a.classId)===String(cls.id))).map(cls=>{
-  const subs=assignmentsForClass(cls.id),linked=linkFor(cls.id),teacherCount=linked?.memberCount||1;
-  return `<section class="prof-class-subject-group prof-luxe-class-group prof-compact-class-group">
-   <div class="prof-class-subject-head">
-    <div class="prof-luxe-class-title"><span class="prof-luxe-class-icon">${professorMoreIcon('students')}</span><div><small>${tr('القسم','Classe')}</small><h2>${esc(classDisplayName(cls))} ${linked?`<em class="prof-shared-class-badge">${tr('مشترك','Partagée')}</em>`:''}</h2><p>${subs.length} ${tr('مواد','matière(s)')} · ${professorCount(teacherCount)}</p></div></div>
-    <button data-toggle-subjects="${esc(cls.id)}" aria-expanded="true">${tr('طي / عرض المواد','Réduire / afficher les matières')}</button><button data-add-subject-to-class="${esc(cls.id)}"><span>+</span>${tr('إضافة مادة','Ajouter une matière')}</button>
-   </div>
-   <div class="prof-assignment-list">${subs.map(assignmentCard).join('')}</div>
-  </section>`
- }).join('');
- el.innerHTML=`<div class="professor-shell prof-grades-reference">${topbar(tr('الدرجات','Notes'),tr('القسم ثم المادة','Classe puis matière'))}<section class="prof-page-head prof-grades-head"><div><span class="prof-grades-head-icon">${professorMoreIcon('average')}</span><div><h1>${tr('درجات موادي','Notes de mes matières')}</h1><p>${tr('اختر القسم ثم المادة لإدخال الدرجات بسرعة.','Choisissez la classe puis la matière pour saisir rapidement les notes.')}</p></div></div><div><button class="primary" id="profGradesAddSubject"><span>+</span>${tr('مادة أو قسم','Matière ou classe')}</button></div></section><section class="professor-content prof-grades-content">${groups||`<div class="professor-empty"><div>✎</div><h3>${tr('لا توجد مواد بعد','Aucune matière')}</h3><p>${tr('أنشئ قسمًا مع أول مادة، أو أضف مادة إلى قسم موجود.','Créez une classe avec sa première matière, ou ajoutez une matière à une classe existante.')}</p><button class="primary" id="profGradesEmptyAdd">+ ${tr('إضافة أول مادة','Ajouter la première matière')}</button></div>`}</section>${archivedAssignmentsPanel()}${nav('grades')}</div>`;
- bindCollaborationActions(el);qa('[data-toggle-subjects]',el).forEach(b=>b.onclick=()=>{const list=b.closest('.prof-class-subject-group').querySelector('.prof-assignment-list');list.hidden=!list.hidden;b.setAttribute('aria-expanded',String(!list.hidden))});bindTop(el);bindNav(el);['#profGradesAddSubject','#profGradesEmptyAdd'].forEach(x=>q(x,el)?.addEventListener('click',openAssignment));qa('[data-add-subject-to-class]',el).forEach(b=>b.onclick=()=>openAssignment(b.dataset.addSubjectToClass));qa('[data-grade-id]',el).forEach(b=>b.onclick=()=>openGrades(b.dataset.gradeId));qa('[data-subject-list-id]',el).forEach(b=>b.onclick=()=>{void openSubjectList(b.dataset.subjectListId,1)})
+function renderGrades(classId='',term=1){
+ currentView='grades';const el=root(),classes=displayClasses();
+ const cls=classes.find(c=>String(c.id)===String(classId))||classes.find(c=>assignmentsForClass(c.id).length)||classes[0];
+ const first=cls&&assignmentsForClass(cls.id)[0];if(first)return openGrades(first.id,term);
+ const options=classes.map(c=>`<option value="${esc(c.id)}" ${c===cls?'selected':''}>${esc(classDisplayName(c))}</option>`).join('');
+ el.innerHTML=`<div class="professor-shell prof-grade-reference">${topbar(tr('إدخال الدرجات','Saisie des notes'),'')}<section class="prof-grade-simple-head"><div><h1>${tr('إدخال الدرجات','Saisie des notes')}</h1></div></section><section class="professor-content prof-grade-teacher-style"><div class="prof-grade-context-selectors"><label><span>${tr('القسم','Classe')}</span><select id="pv2EmptyClass">${options}<option value="__add_class__">${tr('＋ إضافة قسم','＋ Ajouter une classe')}</option></select></label><label><span>${tr('المادة','Matière')}</span><button id="pv2EmptySubject" class="primary">${tr('＋ إضافة مادة','＋ Ajouter une matière')}</button></label></div><div class="professor-empty"><p>${tr('أضف قسمًا ومادة للبدء','Ajoutez une classe et une matière pour commencer')}</p></div></section>${archivedAssignmentsPanel()}${nav('grades')}</div>`;
+ bindTop(el);bindNav(el);bindCollaborationActions(el);updateSyncStatus();
+ q('#pv2EmptyClass',el).onchange=e=>{if(e.target.value==='__add_class__'){openAssignment('','new');return}renderGrades(e.target.value,term)};
+ if(!cls)q('#pv2EmptyClass',el).onclick=()=>openAssignment('','new');
+ q('#pv2EmptySubject',el).onclick=()=>openAssignment(cls?.id||'',cls?'existing':'new');
 }
 
 function renderClasses(){
@@ -807,7 +803,7 @@ function openAssignment(preselectClass='',forcedMode=''){
   cls.levelCode=levelCode;if(branches.length)cls.branchCode=branchCode;else cls.branchCode='';
   if(profile.assignments.some(a=>!a.archived&&a.classId===classId&&((subjectKey&&a.subjectKey===subjectKey)||(!subjectKey&&a.subject.trim().toLowerCase()===subject.toLowerCase())))){msg.textContent=tr('هذه المادة موجودة في هذا القسم بالفعل','Cette matière existe déjà pour cette classe');return}
   const newAssignment={id:uid(),subject,classId,subjectKey,coefficient:Math.round(coefficient*100)/100,coefficientSource:official!=null?'official':'manual'};profile.assignments.push(newAssignment);
-  try{await saveProfile(tr('تمت إضافة المادة للقسم','Matière ajoutée à la classe'));m.close();const gradeMatch=String(returnView||'').match(/^grade:[^:]+:([123])$/);if(gradeMatch)return openGrades(newAssignment.id,Number(gradeMatch[1]));if(preselectClass)return openClass(classId);if(returnView==='grades')return renderGrades();if(returnView==='students'||returnView==='classes')return renderClasses();if(returnView==='more')return renderMore();renderHome()}catch(e){profile=normalize(snapshot);msg.textContent=e.code==='shared_subject_taken'?tr('هذه المادة مسجلة بالفعل عند أستاذ آخر داخل نفس القسم الجماعي. لا يمكن تكرار مالك المادة.','Cette matière appartient déjà à un autre professeur dans la même classe collective. Un seul propriétaire est autorisé.'):tr('تعذر الحفظ','Enregistrement impossible')}
+  try{await saveProfile(tr('تمت إضافة المادة للقسم','Matière ajoutée à la classe'));m.close();const gradeMatch=String(returnView||'').match(/^grade:[^:]+:([123])$/);if(gradeMatch)return openGrades(newAssignment.id,Number(gradeMatch[1]));if(returnView==='grades')return openGrades(newAssignment.id);if(preselectClass)return openClass(classId);if(returnView==='students'||returnView==='classes')return renderClasses();if(returnView==='more')return renderMore();renderHome()}catch(e){profile=normalize(snapshot);msg.textContent=e.code==='shared_subject_taken'?tr('هذه المادة مسجلة بالفعل عند أستاذ آخر داخل نفس القسم الجماعي. لا يمكن تكرار مالك المادة.','Cette matière appartient déjà à un autre professeur dans la même classe collective. Un seul propriétaire est autorisé.'):tr('تعذر الحفظ','Enregistrement impossible')}
  }
 }
 
@@ -1069,7 +1065,7 @@ async function openSubjectList(id,term=1){
 function openGrades(id,term=1){
  term=Math.max(1,Math.min(3,Number(term)||1));const a=profile.assignments.find(x=>x.id===id);if(!a||a.archived)return;currentView='grade:'+id+':'+term;
  const cls=classById(a.classId),students=cls?.students||[],marks=marksFor(id),l=linkFor(a.classId),canManageRoster=!l||l.role==='owner',coefficient=coefficientOf(a),showAnnual=term===3,avgHead=termAverageLabel(term);
- const gradeClasses=displayClasses().filter(c=>assignmentsForClass(c.id).length),siblingSubjects=assignmentsForClass(a.classId);
+ const gradeClasses=displayClasses(),siblingSubjects=assignmentsForClass(a.classId);
  const classOptions=gradeClasses.map(c=>{const linked=linkFor(c.id);return `<option value="${esc(c.id)}" ${String(c.id)===String(a.classId)?'selected':''}>${linked?esc(tr('مشترك · ','Partagée · ')):''}${esc(classDisplayName(c))}</option>`}).join('')+`<option value="__add_class__">${tr('＋ إضافة قسم','＋ Ajouter une classe')}</option>`;
  const subjectOptions=siblingSubjects.map(subject=>`<option value="${esc(subject.id)}" ${String(subject.id)===String(a.id)?'selected':''}>${esc(profSubject(subject.subject))}</option>`).join('')+`<option value="__add_subject__">${tr('＋ إضافة مادة','＋ Ajouter une matière')}</option>`;
  const rows=students.map((s,i)=>{
@@ -1106,11 +1102,11 @@ function openGrades(id,term=1){
    </div>
    <button class="primary prof-grade-save-main" id="pv2SaveGrades">${tr('حفظ الدرجات','Enregistrer les notes')}</button>
    <div class="prof-save-bar"><span id="pv2SaveState">${tr('لا توجد تغييرات غير محفوظة','Aucune modification non enregistrée')}</span><small>${tr('تُحفظ التغييرات على الجهاز أولًا، ثم تُرسل عند توفر الاتصال.','Les modifications sont d’abord conservées sur cet appareil, puis envoyées dès que la connexion est disponible.')}</small></div>
-   <details class="prof-grade-tools"><summary>${tr('خيارات المادة','Options de la matière')}</summary><div><button id="pv2ArchiveAssignment">${tr('إزالة من موادي','Retirer de mes matières')}</button><button id="pv2OwnSubjectList">${tr('لائحة مادتي','Liste de ma matière')}</button><button id="pv2EditCoefficient">${tr('المعامل','Coefficient')} ×${coefficient}</button>${canManageRoster?`<button id="pv2AddStudentGrade">+ ${tr('إضافة تلميذ','Ajouter un élève')}</button>`:''}</div></details>
+   <details class="prof-grade-tools"><summary>${tr('خيارات المادة','Options de la matière')}</summary><div><button id="pv2ArchiveAssignment">${tr('إزالة من موادي','Retirer de mes matières')}</button><button id="pv2OwnSubjectList">${tr('لائحة مادتي','Liste de ma matière')}</button><button id="pv2EditCoefficient">${tr('المعامل','Coefficient')} ×${coefficient}</button>${canManageRoster?`<button id="pv2AddStudentGrade">+ ${tr('إضافة تلميذ','Ajouter un élève')}</button>`:''}</div></details>${archivedAssignmentsPanel()}
   </section>${nav('grades')}</div>`;
- bindTop(el);bindNav(el);updateSyncStatus();
- q('#pv2BackGrade',el).onclick=async()=>{await flushGradeAutosave();renderGrades()};
- q('#pv2GradeClassSelect',el).onchange=async e=>{const value=e.target.value;await flushGradeAutosave();if(value==='__add_class__'){e.target.value=a.classId;openAssignment('','new');return}const next=assignmentsForClass(value)[0];if(next)openGrades(next.id,term)};
+ bindTop(el);bindNav(el);bindCollaborationActions(el);updateSyncStatus();
+ q('#pv2BackGrade',el).onclick=async()=>{await flushGradeAutosave();renderHome()};
+ q('#pv2GradeClassSelect',el).onchange=async e=>{const value=e.target.value;await flushGradeAutosave();if(value==='__add_class__'){e.target.value=a.classId;openAssignment('','new');return}const next=assignmentsForClass(value)[0];if(next)openGrades(next.id,term);else renderGrades(value,term)};
  q('#pv2GradeSubjectSelect',el).onchange=async e=>{const value=e.target.value;await flushGradeAutosave();if(value==='__add_subject__'){e.target.value=a.id;openAssignment(a.classId,'existing');return}openGrades(value,term)};
  q('#pv2ArchiveAssignment',el).onclick=()=>archiveAssignment(id);
  q('#pv2OwnSubjectList',el).onclick=()=>{void openSubjectList(id,term)};
