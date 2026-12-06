@@ -146,9 +146,9 @@ function professorTermAverage(row,term){
  return(rec.test+rec.exam)/2
 }
 function professorAnnualAverage(row){
- const f1=professorTermAverage(row,1),f2=professorTermAverage(row,2),f3=professorTermAverage(row,3);
- if([f1,f2,f3].some(v=>v==null))return null;
- return((f1*1)+(f2*2)+(f3*3))/6
+ const values=[1,2,3].map(t=>professorTermRecord(row,t));
+ if(values.every(r=>r.test==null&&r.exam==null))return null;
+ return values.reduce((sum,r,i)=>sum+(i+1)*((r.test??0)+(r.exam??0))/2,0)/6
 }
 function professorSubjectIdentity(a){const key=normalizeProfessorSubjectKey(a?.subjectKey||a?.subject);return key?'key:'+key:'name:'+String(a?.subject||'').trim().toLowerCase()}
 async function professorSharedSubjectConflict(userId,beforeInput,nextInput){
@@ -237,7 +237,7 @@ async function professorAggregatedResults(userId,localClassId,term){
  const assignedCoefficientTotal=subjects.filter(s=>s.assigned).reduce((sum,s)=>sum+(Number(s.coefficient)||0),0),officialCoefficientTotal=subjects.reduce((sum,s)=>sum+(Number(s.coefficient)||0),0),curriculumComplete=expectedCoefficientTotal!=null?subjects.length>0&&Math.abs(officialCoefficientTotal-expectedCoefficientTotal)<0.001:false;
  const rows=students.map((student,index)=>{
   let weightedSum=0,coefficientSum=0,complete=true,completedSubjects=0;
-  const subjectResults=subjects.map(subject=>{const markRow=subject.marks?.[student.id]||{},rec=professorTermRecord(markRow,term),rawAverage=professorTermAverage(markRow,term),rawAnnualAverage=term===3?professorAnnualAverage(markRow):null,hasResult=(term===3?rawAnnualAverage:rawAverage)!=null,aggregateAverage=hasResult?(term===3?rawAnnualAverage:rawAverage):0,weighted=aggregateAverage*subject.coefficient;if(!hasResult)complete=false;else completedSubjects++;weightedSum+=weighted;coefficientSum+=subject.coefficient;return{key:subject.key,average:rawAverage??0,aggregateAverage,weighted,tests:rec.tests,exam:rec.displayExam,testMean:rec.test,annualAverage:term===3?(rawAnnualAverage??0):null,termAverages:term===3?[1,2,3].map(t=>professorTermAverage(markRow,t)):null,entered:hasResult}});
+  const subjectResults=subjects.map(subject=>{const markRow=subject.marks?.[student.id]||{},rec=professorTermRecord(markRow,term),rawAverage=professorTermAverage(markRow,term),rawAnnualAverage=term===3?professorAnnualAverage(markRow):null,hasResult=term===3?[1,2,3].every(t=>professorTermAverage(markRow,t)!=null):rawAverage!=null,aggregateAverage=term===3?(rawAnnualAverage??0):((rec.test??0)+(rec.exam??0))/2,weighted=aggregateAverage*subject.coefficient;if(!hasResult)complete=false;else completedSubjects++;weightedSum+=weighted;coefficientSum+=subject.coefficient;return{key:subject.key,average:rec.test==null&&rec.exam==null?0:((rec.test??0)+(rec.exam??0))/2,aggregateAverage,weighted:term===3&&rawAnnualAverage==null?null:weighted,tests:rec.tests,exam:rec.displayExam,testMean:rec.test,annualAverage:term===3?rawAnnualAverage:null,termAverages:term===3?[1,2,3].map(t=>professorTermAverage(markRow,t)):null,entered:hasResult}});
   const general=subjects.length&&coefficientSum>0?weightedSum/coefficientSum:null,officialReady=general!=null&&curriculumComplete;
   return{student:professorStudentData(student),position:index+1,subjectResults,general,complete:subjects.length>0&&complete,officialReady,completedSubjects,totalSubjects:subjects.length}
  });

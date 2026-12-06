@@ -32,6 +32,7 @@ if(!close(annual(userExample),71.5/6))throw new Error('Requested 1-2-3 weighted 
 
 if(calc({terms:{'1':{tests:[''],exam:'13'}}},1)!==null)throw new Error('Trimester average must wait for its test');
 if(calc({terms:{'2':{tests:['12'],exam:''}}},2)!==null)throw new Error('Trimester average must wait for its exam');
-if(annual({terms:{'1':{tests:['10'],exam:'10'},'2':{tests:['10'],exam:'10'}}})!==null)throw new Error('Final subject average must wait for all three trimesters');
+if(!close(annual({terms:{'1':{tests:['10'],exam:'10'},'2':{tests:['10'],exam:'10'}}}),5))throw new Error('Missing third trimester must count as zero in annual calculations');
+if(annual({terms:{}})!==null)throw new Error('Completely empty subject stays blank in annual display');
 
 console.log('Professor trimester formulas passed',{t1,t2,t3,finalSubjectAverage:year,userExample:annual(userExample)});
