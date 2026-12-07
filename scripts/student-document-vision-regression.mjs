@@ -1,21 +1,21 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {recognizeStudentDocument,visionConfigured} from '../src/student-document-vision.js';
-const env={OPENAI_API_KEY:'test-only-key'},image='data:image/jpeg;base64,/9j/';
-const reply=names=>({ok:true,json:async()=>({status:'completed',output:[{content:[{type:'output_text',text:JSON.stringify({names})}]}]})});
+const env={GEMINI_API_KEY:'test-only-key'},image='data:image/jpeg;base64,/9j/';
+const reply=names=>({ok:true,json:async()=>({candidates:[{finishReason:'STOP',content:{parts:[{text:JSON.stringify({names})}]}}]})});
 test('cloud reader requires configuration and rejects URLs',async()=>{
  assert.equal(visionConfigured({}),false);
  await assert.rejects(recognizeStudentDocument(image,{env:{}}),/vision_unconfigured/);
  await assert.rejects(recognizeStudentDocument('https://example.test/a.jpg',{env}),/invalid_image/);
 });
-test('preserves source script, order, homonyms and uncertainty without storing responses',async()=>{
+test('preserves source script, order, homonyms and uncertainty with structured Gemini responses',async()=>{
  const names=[{text:'محمد محمدن',uncertain:false},{text:'Sidi Hamoud',uncertain:true},{text:'Sidi Hamoud',uncertain:false}];
- const result=await recognizeStudentDocument(image,{env,fetchImpl:async(url,options)=>{assert.equal(url,'https://api.openai.com/v1/responses');const request=JSON.parse(options.body);assert.equal(request.store,false);assert.equal(request.input[0].content[1].image_url,image);assert.equal(request.text.format.strict,true);return reply(names)}});
+ const result=await recognizeStudentDocument(image,{env,fetchImpl:async(url,options)=>{assert.match(url,/generativelanguage.googleapis.com/);const request=JSON.parse(options.body);assert.equal(request.contents[0].parts[0].inlineData.data,'/9j/');assert.deepEqual(request.generationConfig.responseSchema.required,['names']);return reply(names)}});
  assert.deepEqual(result.names,names);
 });
 test('rejects malformed provider output and handles provider failure',async()=>{
  await assert.rejects(recognizeStudentDocument(image,{env,fetchImpl:async()=>reply([{text:'invented\nsecond row',uncertain:false}])}),/vision_invalid_result/);
- await assert.rejects(recognizeStudentDocument(image,{env,fetchImpl:async()=>({ok:false,status:429,json:async()=>({error:{code:'rate_limit_exceeded'}})})}),/vision_busy/);
+ await assert.rejects(recognizeStudentDocument(image,{env,fetchImpl:async()=>({ok:false,status:429,json:async()=>({error:{code:'rate_limit_exceeded'}})})}),/vision_quota/);
 });
 
 test('billing failures are distinct from temporary rate limits and invalid credentials',async()=>{
@@ -58,3 +58,5 @@ test('detail OCR keeps a guardian phone tied to the correct original student row
 test('structured OCR rejects malformed guardian fields rather than guessing',async()=>{
  await assert.rejects(recognizeStudentDocument(image,{env:{GEMINI_API_KEY:'test'},mode:'details',fetchImpl:async()=>({ok:true,json:async()=>({candidates:[{finishReason:'STOP',content:{parts:[{text:JSON.stringify({students:[{text:'محمد',uncertain:false,phone:999,nns:'',sex:'',birthDate:''}]})}]}}]})})}),/vision_invalid_result/)
 });
+
+test('discovers a third Gemini model after 503 and 404 without calling OpenAI',async()=>{const calls=[];const names=[{text:'Mariem Sidi',uncertain:false}];const result=await recognizeStudentDocument(image,{env:{...env,OPENAI_API_KEY:'unused'},fetchImpl:async url=>{calls.push(url);if(calls.length===1)return {ok:false,status:503};if(calls.length===2)return {ok:false,status:404,json:async()=>({error:{status:'NOT_FOUND'}})};if(calls.length===3)return {ok:true,json:async()=>({models:[{name:'models/gemini-3-flash',supportedGenerationMethods:['generateContent']}]})};assert.match(url,/gemini-3-flash:generateContent$/);return reply(names)}});assert.deepEqual(result.names,names);assert.equal(calls.length,4);assert.ok(calls.every(url=>url.includes('googleapis.com')))});
