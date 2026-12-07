@@ -7650,3 +7650,20 @@ html.nataiji-professor-mode body{background:#f4f7f6;min-height:100vh;overflow-x:
  .nataiji-professor-mode .prof-student-family-panel{padding:13px;border-radius:15px}
  .nataiji-professor-mode .prof-student-family-heading h3{font-size:15px}
 }
+
+/* Compact grade workspace: retain controls, coefficient and shared-class status. */
+@media screen {
+.nataiji-professor-mode .prof-grade-reference .prof-grade-simple-head{margin:2px 0 6px;gap:8px}
+.nataiji-professor-mode .prof-grade-reference .prof-grade-simple-head h1{font-size:21px!important}
+.nataiji-professor-mode .prof-grade-reference .prof-grade-simple-head p{display:none}
+.nataiji-professor-mode .prof-grade-reference .prof-grade-context-selectors{margin-bottom:5px;gap:7px}
+.nataiji-professor-mode .prof-grade-reference .prof-grade-context-selectors select{height:44px;min-height:44px}
+.nataiji-professor-mode .prof-grade-reference .prof-grade-shared-note{padding:4px 8px;margin-bottom:4px;gap:4px}
+.nataiji-professor-mode .prof-grade-reference .prof-grade-subject-line{padding:3px 8px;margin-bottom:4px;border:0;background:transparent}
+.nataiji-professor-mode .prof-grade-reference .prof-grade-subject-line>div{display:flex;align-items:center;gap:8px}
+.nataiji-professor-mode .prof-grade-reference .prof-grade-subject-line b,.nataiji-professor-mode .prof-grade-reference .prof-grade-subject-icon{display:none}
+.nataiji-professor-mode .prof-grade-reference .prof-grade-subject-line small{font-size:12px}
+.nataiji-professor-mode .prof-grade-reference .prof-current-term{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);margin:0}
+.nataiji-professor-mode .prof-grade-reference .prof-grade-absence-tip{margin:5px 0;padding:4px 7px;gap:5px}
+.nataiji-professor-mode .prof-grade-reference .prof-grade-absence-tip p{font-size:10px!important;line-height:1.35}
+}
