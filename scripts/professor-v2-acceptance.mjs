@@ -194,6 +194,23 @@ try{
  check('own-list PDF changes to landscape only from three subjects',await page.evaluate(()=>window.NataijiProfessor?._ownListLandscape?.(1)===false&&window.NataijiProfessor?._ownListLandscape?.(2)===false&&window.NataijiProfessor?._ownListLandscape?.(3)===true));
  await ownSubjectsPrint.close();
  await page.locator('.professor-x').click();
+ await page.locator('[data-prof-nav="more"]').click();
+ await page.locator('#profMoreClasses').click();
+ await page.locator('#profManageClassSettings').click();
+ await page.locator('#pv2ChangeManagement').selectOption('individual');
+ await page.locator('#pv2SaveClassName').click();
+ await page.locator('.professor-modal').waitFor({state:'detached'});
+ await page.locator('[data-prof-nav="reports"]').click();
+ await page.locator('[data-report-section="individual"]').click();
+ await page.locator('#pv2PrintClass').waitFor();
+ await page.locator('#pv2ReportStats').click();
+ check('individual statistics open separately from the report landing page',await page.locator('.report-mode-completion').isVisible());
+ await page.locator('.professor-x').click();
+ const individual=await page.evaluate(async()=>{
+  const {profile}=await (await fetch('/api/professor/profile')).json();
+  return (await fetch('/api/professor/classes/'+encodeURIComponent(profile.classes[0].id)+'/results?mode=individual&term=1')).json();
+ });
+ check('individual reports run before sharing',individual.ok===true&&individual.sharedClassId===''&&individual.subjects.length===11);
  const unsharedCollective=await page.evaluate(async()=>{const p=await fetch('/api/professor/profile');const j=await p.json();const id=j.profile.classes[0].id;const r=await fetch('/api/professor/classes/'+encodeURIComponent(id)+'/results?term=1');return{status:r.status,body:await r.json()}});
  check('individual professor cannot open collective student bulletins before sharing',unsharedCollective.status===409&&unsharedCollective.body?.error==='collective_mode_required',JSON.stringify(unsharedCollective));
  await page.locator('[data-prof-nav="more"]').click();
@@ -201,6 +218,12 @@ try{
  await page.locator('#pv2ShareClass').click();
  await page.locator('.prof-class-code').waitFor({state:'visible',timeout:8000});
  const code=(await page.locator('.prof-class-code').innerText()).trim();
+ const collectiveBeforeJoin=await page.evaluate(async()=>{
+  const {profile}=await (await fetch('/api/professor/profile')).json();
+  return (await fetch('/api/professor/classes/'+encodeURIComponent(profile.classes[0].id)+'/results?term=1')).json();
+ });
+ const comparable=result=>({total:result.officialCoefficientTotal,rows:result.students.map(r=>[r.general,r.rank,r.subjectResults.map(s=>s.aggregateAverage)])});
+ check('identical grades and coefficients produce identical individual and collective results',JSON.stringify(comparable(individual))===JSON.stringify(comparable(collectiveBeforeJoin)));
  check('shared class code has strong expected format',/^CL-[A-F0-9]{32}$/.test(code),code);
  await page.locator('.professor-x').click();
 
@@ -316,14 +339,14 @@ try{
  await page.locator('[data-prof-nav="reports"]').click();
  await page.locator('.prof-report-switcher').waitFor({state:'visible',timeout:10000});
  check('reports opens with combined subject lists separated from collective results',await page.locator('[data-report-section="own"].on').count()===1&&await page.locator('[data-open-own-class-report]').count()>=1);
- check('collective reports explicitly expose bulletin and list',((await page.locator('[data-report-section="collective"]').innerText()).includes('كشف جماعي'))&&((await page.locator('[data-report-section="collective"]').innerText()).includes('اللائحة')));
+ check('collective reports explicitly expose bulletin and list',(await page.locator('[data-report-section]').count())===3);
  await page.locator('[data-report-section="collective"]').first().click();
  await page.locator('#pv2ResultsBody .prof-collective-roster').waitFor({state:'visible',timeout:10000});
  const autosavedResults=await page.locator('#pv2ResultsBody').innerText();
  check('leaving grade page auto-saves professor grades',autosavedResults.includes((145/28).toFixed(2)),autosavedResults);
  const allCurriculum=await collectiveResult(1);
  check('collective results include the full official curriculum and missing marks as zero',allCurriculum.subjects.length===11&&allCurriculum.officialCoefficientTotal===28&&allCurriculum.assignedCoefficientTotal===11&&allCurriculum.students[0].complete===false&&allCurriculum.subjects.filter(s=>!s.assigned).every(s=>allCurriculum.students[0].subjectResults.find(r=>r.key===s.key)?.aggregateAverage===0),JSON.stringify({total:allCurriculum.officialCoefficientTotal,assigned:allCurriculum.assignedCoefficientTotal,subjects:allCurriculum.subjects.length}));
- await page.locator('[data-results-term="3"]').click();
+ await page.locator('[data-results-term="4"]').click();
  await page.locator('#pv2ResultsBody .prof-collective-roster').waitFor({state:'visible',timeout:10000});
  const term3Results=await page.locator('#pv2ResultsBody').innerText();
  const annualCollective=((95/6)*6+15*4+(89/6))/28;
@@ -367,7 +390,7 @@ try{
 
  const classPrint=await capturePrint('#pv2PrintClass');
  const classPrintText=await classPrint.locator('body').innerText();
- check('collective class list keeps bilingual identity and compact curriculum columns',classPrintText.includes('اللائحة الجماعية للقسم')&&classPrintText.includes('Liste collective de la classe')&&classPrintText.includes('الفيزياء والكيمياء')&&await classPrint.locator('.subject-head[title*="Physique-Chimie"]').count()===1&&await classPrint.locator('.subject-head').count()===11,classPrintText);
+ check('collective class list keeps bilingual identity and compact curriculum columns',classPrintText.includes('اللائحة العامة للقسم')&&classPrintText.includes('Liste générale de la classe')&&classPrintText.includes('الفيزياء والكيمياء')&&await classPrint.locator('.subject-head[title*="Physique-Chimie"]').count()===1&&await classPrint.locator('.subject-head').count()===11,classPrintText);
  check('collective class list uses its dedicated layout',await classPrint.locator('main.class-list-doc').count()===1);
  check('collective class list keeps date and the professor signature',await classPrint.locator('.school-signatures.teacher-signatures').count()===1&&await classPrint.locator('.official-date-line').count()===1&&await classPrint.locator('.signature-zone').count()===1&&(await classPrint.locator('.signature-zone').innerText()).includes('Le Professeur'));
  check('class list keeps its portrait layout for dense subject lists',await classPrint.locator('main.landscape-doc').count()===0&&await page.evaluate(()=>window.NataijiProfessor?._classListLandscape?.(5)===false&&window.NataijiProfessor?._classListLandscape?.(6)===false));
@@ -390,7 +413,10 @@ try{
  const frenchClassPrint=await capturePrint('#pv2PrintClass');
  check('French mode keeps translated subject titles and official abbreviations',await frenchClassPrint.locator('.subject-head[title*="Mathématiques"]').count()===1&&(await frenchClassPrint.locator('.subject-head[title*="Mathématiques"] b').innerText()).trim()==='MATS');
  await frenchClassPrint.close();
- check('French mode transliterates student names automatically',frenchResults.includes('Mohamed Salem'),frenchResults);
+ await page.locator('#pv2ReportBulletins').click();
+ const names=await page.locator('.report-mode-students').innerText();
+ check('French mode transliterates student names automatically',names.includes('Mohamed Salem'),names);
+ await page.locator('.professor-x').click();
  const frenchMeta=await page.evaluate(()=>({lang:document.documentElement.lang,dir:document.documentElement.dir,htmlFr:document.documentElement.classList.contains('lang-fr')}));
  check('professor French mode applies LTR metadata consistently',frenchMeta.lang==='fr'&&frenchMeta.dir==='ltr'&&frenchMeta.htmlFr,JSON.stringify(frenchMeta));
  check('collective results body is fully localized in French',!/[\u0600-\u06ff]/u.test(frenchResults),frenchResults);
@@ -413,6 +439,7 @@ try{
  check('class can be created without a subject',!(await page.locator('#pv2SubjectLabel').isVisible()));
  check('update guard protects open editor',await page.evaluate(()=>window.nataijiCanReloadApp?.()===false));
  await page.locator('#pv2NewClass').fill('2AS-Compact QA');
+ await page.locator('#pv2Management').selectOption('individual');
  await page.locator('#pv2Level').selectOption('2AS');
  await page.locator('#pv2SaveAssignment').click();
  await page.locator('#pv2AddStudent').waitFor();

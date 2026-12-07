@@ -7707,3 +7707,24 @@ html.nataiji-professor-mode body{background:#f4f7f6;min-height:100vh;overflow-x:
 .nataiji-professor-mode .compact-roster .prof-student-number {width:30px!important;height:30px!important;font-size:13px!important}
 .nataiji-professor-mode .compact-roster .prof-student-actions {display:flex!important;gap:4px!important;margin:0!important;padding:0!important;border:0!important}
 .nataiji-professor-mode .compact-roster .prof-student-actions button {min-height:42px!important;padding:4px 7px!important}
+
+/* Reporting modes share the same concise mobile layout. */
+.nataiji-professor-mode .compact-class-options {min-width:76px;width:auto;padding:4px 8px;font-size:12px}
+.nataiji-professor-mode .compact-class-open small {color:#12674f;font-size:11px}
+.nataiji-professor-mode .report-mode-panel {display:grid;gap:10px;margin-block:4px 12px}
+.nataiji-professor-mode .report-mode-panel h1 {margin:0;font-size:24px}
+.nataiji-professor-mode .compact-reports .prof-report-switcher {display:grid!important;grid-template-columns:1fr!important;gap:6px!important;padding:0!important;background:none!important;box-shadow:none!important;border:0!important}
+.nataiji-professor-mode .compact-reports .prof-report-switcher button {display:grid!important;gap:2px!important;text-align:start!important;min-height:44px!important;padding:6px 10px!important}
+.nataiji-professor-mode .compact-reports .prof-report-switcher button::after {content:none!important}
+.nataiji-professor-mode .compact-reports .prof-report-switcher button small {font-size:11px!important;color:inherit!important}
+.nataiji-professor-mode .report-mode-class {display:grid;gap:4px}
+.nataiji-professor-mode .report-mode-class select {min-height:44px;font:inherit;border:1px solid #d7e4df;border-radius:10px;padding-inline:8px;background:#fff}
+.nataiji-professor-mode .report-mode-periods {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px}
+.nataiji-professor-mode .report-mode-periods button {min-height:44px;padding:4px;font-size:12px}
+.nataiji-professor-mode .report-mode-periods button.on {background:#137956;color:white}
+.nataiji-professor-mode #pv2ResultsBody,.nataiji-professor-mode .report-mode-result,.nataiji-professor-mode .report-mode-students {display:grid;gap:7px}
+.nataiji-professor-mode .report-mode-result p {margin:0;font-size:12px}
+.nataiji-professor-mode .report-mode-statistics {margin:0}
+.nataiji-professor-mode :is(.report-mode-statistics>div,.report-mode-completion>li) {display:flex;justify-content:space-between;gap:12px;padding:6px 0;border-bottom:1px solid #edf2ef}
+.nataiji-professor-mode .report-mode-statistics dd {margin:0}
+.nataiji-professor-mode .report-mode-completion {list-style:none;margin:0;padding:0}

@@ -72,7 +72,7 @@ function cleanProfessorProfile(input){
   const inferred=inferProfessorLevelCode(name),requestedLevel=String(raw?.levelCode||'').trim().toUpperCase(),levelCode=['1AS','2AS','3AS','5AS','6AS','7AS'].includes(requestedLevel)?requestedLevel:inferred,branchCode=normalizeProfessorBranchCode(String(raw?.branchCode||'').trim().slice(0,40));
   const students=[],studentIds=new Set();
   for(const st of (Array.isArray(raw?.students)?raw.students:[]).slice(0,800)){const student=professorStudentData(st,true);if(!student.id||!student.name||studentIds.has(student.id))continue;studentIds.add(student.id);students.push(student)}
-  classIds.add(id);classes.push({id,name,levelCode,branchCode,students,sharedClassId})
+  classIds.add(id);classes.push({id,name,levelCode,branchCode,students,sharedClassId,managementMode:raw?.managementMode==='individual'?'individual':'own'})
  }
  const classById=new Map(classes.map(x=>[x.id,x])),assignments=[],assignmentIds=new Set();
  for(const raw of (Array.isArray(src.assignments)?src.assignments:[]).slice(0,160)){
@@ -151,7 +151,7 @@ function professorAnnualAverage(row){
  return values.reduce((sum,r,i)=>sum+(i+1)*((r.test??0)+(r.exam??0))/2,0)/6
 }
 function professorSubjectIdentity(a){const key=normalizeProfessorSubjectKey(a?.subjectKey||a?.subject);return key?'key:'+key:'name:'+String(a?.subject||'').trim().toLowerCase()}
-async function professorSharedSubjectConflict(userId,beforeInput,nextInput){
+async function professorSharedSubjectConflict(userId,beforeInput,nextInput,db=pool){
  if(!pool)return null;
  const before=cleanProfessorProfile(beforeInput),next=cleanProfessorProfile(nextInput),beforeById=new Map((before.assignments||[]).map(a=>[String(a.id),a]));
  const candidateByShared=new Map();
@@ -166,7 +166,7 @@ async function professorSharedSubjectConflict(userId,beforeInput,nextInput){
   }
  }
  for(const [sharedClassId,candidates] of candidateByShared){
-  const memberRows=(await pool.query(`SELECT p.user_id,p.data FROM nataiji_professor_class_members m JOIN nataiji_professor_profiles p ON p.user_id=m.user_id WHERE m.class_id=$1 AND m.user_id<>$2`,[sharedClassId,userId])).rows;
+  const memberRows=(await db.query(`SELECT p.user_id,p.data FROM nataiji_professor_class_members m JOIN nataiji_professor_profiles p ON p.user_id=m.user_id WHERE m.class_id=$1 AND m.user_id<>$2`,[sharedClassId,userId])).rows;
   for(const member of memberRows){
    const other=cleanProfessorProfile(member.data||{}),otherClassIds=new Set((other.classes||[]).filter(x=>String(x.sharedClassId||'')===sharedClassId).map(x=>String(x.id)));
    const taken=new Set((other.assignments||[]).filter(a=>!a.archived&&otherClassIds.has(String(a.classId))).map(professorSubjectIdentity));
@@ -175,14 +175,14 @@ async function professorSharedSubjectConflict(userId,beforeInput,nextInput){
  }
  return null
 }
-async function professorAggregatedResults(userId,localClassId,term){
+async function professorAggregatedResults(userId,localClassId,term,{annual=term===3,own=false}={}){
  const requester=await loadProfessorProfile(userId),local=requester.classes.find(x=>String(x.id)===String(localClassId));if(!local)return null;
  const sharedClassId=String(local.sharedClassId||''),members=[];let roomArchives=[];
  let className=String(local.name||''),students=Array.isArray(local.students)?structuredClone(local.students):[],canonicalLevelCode=String(local.levelCode||inferProfessorLevelCode(local.name)||'').toUpperCase(),canonicalBranchCode=normalizeProfessorBranchCode(local.branchCode||'');
  if(sharedClassId){
   const membership=await pool.query('SELECT 1 FROM nataiji_professor_class_members WHERE class_id=$1 AND user_id=$2',[sharedClassId,userId]);if(!membership.rowCount)return null;
   const room=await pool.query('SELECT data FROM nataiji_professor_classrooms WHERE class_id=$1',[sharedClassId]);if(room.rowCount){const d=room.rows[0].data||{};roomArchives=Array.isArray(d.resultArchives)?d.resultArchives:[];className=String(d.name||className);students=Array.isArray(d.students)?d.students.map(s=>professorStudentData(s)).filter(s=>s.id&&s.name):students;canonicalLevelCode=String(d.levelCode||canonicalLevelCode||inferProfessorLevelCode(className)||'').toUpperCase();canonicalBranchCode=normalizeProfessorBranchCode(d.branchCode||canonicalBranchCode||'')}
-  const rows=(await pool.query('SELECT user_id FROM nataiji_professor_class_members WHERE class_id=$1 ORDER BY joined_at,user_id',[sharedClassId])).rows;for(const row of rows)members.push(String(row.user_id))
+  const rows=(await pool.query('SELECT user_id FROM nataiji_professor_class_members WHERE class_id=$1 ORDER BY joined_at,user_id',[sharedClassId])).rows;for(const row of rows)if(!own||String(row.user_id)===String(userId))members.push(String(row.user_id));if(own)roomArchives=[]
  }else members.push(String(userId));
  const subjects=[],levelCode=canonicalLevelCode,branchCode=canonicalBranchCode;
  const expectedCoefficientTotal=expectedProfessorCoefficientTotal(levelCode,branchCode);
@@ -192,9 +192,10 @@ async function professorAggregatedResults(userId,localClassId,term){
    let normalizedKey=normalizeProfessorSubjectKey(a.subjectKey||a.subject);
    if((normalizedKey==='technology'||normalizedKey==='informatics')&&professorSubjectFor(levelCode,'technology_informatics',branchCode))normalizedKey='technology_informatics';
    const spec=professorSubjectFor(levelCode,normalizedKey||a.subject,branchCode);
-   if(!spec?.official)continue;
-   const coefficient=Number(spec.coefficient),marks=p.marks?.[a.id]&&typeof p.marks[a.id]==='object'?p.marks[a.id]:{};
-   subjects.push({key:memberId+':'+a.id,subject:String(spec.ar||a.subject||''),subjectKey:String(spec.key||normalizedKey||a.subjectKey||''),coefficient,coefficientSource:'official',ownerUserId:memberId,own:memberId===String(userId),archived:!!a.archived,marks})
+   if(!spec?.official&&!own)continue;
+   if(own&&a.archived)continue;
+   const coefficient=own?Number(a.coefficient):Number(spec.coefficient),marks=p.marks?.[a.id]&&typeof p.marks[a.id]==='object'?p.marks[a.id]:{};
+   subjects.push({key:memberId+':'+a.id,subject:String(spec?.ar||a.subject||''),subjectKey:String(spec?.key||normalizedKey||a.subjectKey||''),coefficient,coefficientSource:a.coefficientSource,ownerUserId:memberId,own:memberId===String(userId),archived:!!a.archived,marks})
   }
  }
  for(const entry of roomArchives){
@@ -229,22 +230,22 @@ async function professorAggregatedResults(userId,localClassId,term){
   if(found)return{...found,subject:String(spec.ar||found.subject||''),subjectKey:String(spec.key),coefficient:Number(spec.coefficient)||1,coefficientSource:'official',assigned:true};
   return{key:'catalog:'+String(spec.key),subject:String(spec.ar||''),subjectKey:String(spec.key),coefficient:Number(spec.coefficient)||1,coefficientSource:'official',ownerUserId:'',own:false,assigned:false,marks:{}}
  });
- subjects.length=0;subjects.push(...officialSubjects);
+ if(!own){subjects.length=0;subjects.push(...officialSubjects)}else for(const subject of subjects)subject.assigned=true;
  subjects.sort((a,b)=>{
   const ak=normalizeProfessorSubjectKey(a.subjectKey||a.subject),bk=normalizeProfessorSubjectKey(b.subjectKey||b.subject),ai=subjectOrder.has(ak)?subjectOrder.get(ak):999,bi=subjectOrder.has(bk)?subjectOrder.get(bk):999;
   return ai-bi||String(a.subject).localeCompare(String(b.subject),'fr',{sensitivity:'base'})
  });
- const assignedCoefficientTotal=subjects.filter(s=>s.assigned).reduce((sum,s)=>sum+(Number(s.coefficient)||0),0),officialCoefficientTotal=subjects.reduce((sum,s)=>sum+(Number(s.coefficient)||0),0),curriculumComplete=expectedCoefficientTotal!=null?subjects.length>0&&Math.abs(officialCoefficientTotal-expectedCoefficientTotal)<0.001:false;
+ const assignedCoefficientTotal=subjects.filter(s=>s.assigned).reduce((sum,s)=>sum+(Number(s.coefficient)||0),0),officialCoefficientTotal=subjects.reduce((sum,s)=>sum+(Number(s.coefficient)||0),0),curriculumComplete=own|| (expectedCoefficientTotal!=null?subjects.length>0&&Math.abs(officialCoefficientTotal-expectedCoefficientTotal)<0.001:false);
  const rows=students.map((student,index)=>{
   let weightedSum=0,coefficientSum=0,complete=true,completedSubjects=0;
-  const subjectResults=subjects.map(subject=>{const markRow=subject.marks?.[student.id]||{},rec=professorTermRecord(markRow,term),rawAverage=professorTermAverage(markRow,term),rawAnnualAverage=term===3?professorAnnualAverage(markRow):null,hasResult=term===3?[1,2,3].every(t=>professorTermAverage(markRow,t)!=null):rawAverage!=null,aggregateAverage=term===3?(rawAnnualAverage??0):((rec.test??0)+(rec.exam??0))/2,weighted=aggregateAverage*subject.coefficient;if(!hasResult)complete=false;else completedSubjects++;weightedSum+=weighted;coefficientSum+=subject.coefficient;return{key:subject.key,average:rec.test==null&&rec.exam==null?0:((rec.test??0)+(rec.exam??0))/2,aggregateAverage,weighted:term===3&&rawAnnualAverage==null?null:weighted,tests:rec.tests,exam:rec.displayExam,testMean:rec.test,annualAverage:term===3?rawAnnualAverage:null,termAverages:term===3?[1,2,3].map(t=>professorTermAverage(markRow,t)):null,entered:hasResult}});
+  const subjectResults=subjects.map(subject=>{const markRow=subject.marks?.[student.id]||{},rec=professorTermRecord(markRow,term),rawAverage=professorTermAverage(markRow,term),rawAnnualAverage=term===3?professorAnnualAverage(markRow):null,hasResult=annual?[1,2,3].every(t=>professorTermAverage(markRow,t)!=null):rawAverage!=null,aggregateAverage=annual?(rawAnnualAverage??0):((rec.test??0)+(rec.exam??0))/2,weighted=aggregateAverage*subject.coefficient;if(!hasResult)complete=false;else completedSubjects++;weightedSum+=weighted;coefficientSum+=subject.coefficient;return{key:subject.key,average:rec.test==null&&rec.exam==null?0:((rec.test??0)+(rec.exam??0))/2,aggregateAverage,weighted:annual&&rawAnnualAverage==null?null:weighted,tests:rec.tests,exam:rec.displayExam,testMean:rec.test,annualAverage:term===3?rawAnnualAverage:null,termAverages:term===3?[1,2,3].map(t=>professorTermAverage(markRow,t)):null,entered:hasResult}});
   const general=subjects.length&&coefficientSum>0?weightedSum/coefficientSum:null,officialReady=general!=null&&curriculumComplete;
   return{student:professorStudentData(student),position:index+1,subjectResults,general,complete:subjects.length>0&&complete,officialReady,completedSubjects,totalSubjects:subjects.length}
  });
  const ranked=rows.filter(x=>x.general!=null).sort((a,b)=>b.general-a.general);
  for(const row of rows)if(row.general!=null)row.rank=1+ranked.filter(x=>x.general>row.general).length;else row.rank=null;
  const classValues=rows.map(x=>x.general).filter(x=>x!=null),classAverage=classValues.length?classValues.reduce((a,b)=>a+b,0)/classValues.length:null,officialClassValues=rows.filter(x=>x.officialReady).map(x=>x.general),officialClassAverage=officialClassValues.length?officialClassValues.reduce((a,b)=>a+b,0)/officialClassValues.length:null;
- return{classId:String(local.id),sharedClassId:sharedClassId||'',className,levelCode,branchCode,term,memberCount:members.length,students:rows,subjects:subjects.map(({marks,...s})=>s),assignedCoefficientTotal,officialCoefficientTotal,expectedCoefficientTotal,curriculumComplete,classAverage,officialClassAverage,completeStudents:rows.filter(x=>x.complete).length,officialCompleteStudents:officialClassValues.length,totalStudents:rows.length}
+ return{classId:String(local.id),sharedClassId:sharedClassId||'',className,levelCode,branchCode,term,annual,own,memberCount:members.length,students:rows,subjects:subjects.map(({marks,...s})=>s),assignedCoefficientTotal,officialCoefficientTotal,expectedCoefficientTotal,curriculumComplete,classAverage,officialClassAverage,completeStudents:rows.filter(x=>x.complete).length,officialCompleteStudents:officialClassValues.length,totalStudents:rows.length}
 }
 async function professorClassLinks(profile,userId){
  const links={};if(!pool)return links;
@@ -273,12 +274,17 @@ async function saveProfessorProfile(userId,input,{syncShared=true}={}){
  try{
   await client.query('BEGIN');
   const previous=await client.query('SELECT data FROM nataiji_professor_profiles WHERE user_id=$1 FOR UPDATE',[userId]),before=previous.rowCount?cleanProfessorProfile(previous.rows[0].data||{}):emptyProfessorProfile();
+  if(syncShared){
+   const previousClasses=new Map(before.classes.map(c=>[c.id,c]));
+   if(before.classes.some(c=>c.sharedClassId&&!profile.classes.some(next=>next.id===c.id)))throw Object.assign(Error('use_collaboration_actions'),{status:409});
+   for(const cls of profile.classes)cls.sharedClassId=previousClasses.get(cls.id)?.sharedClassId||'';
+  }
   profile=preserveArchivedAssignments(before,profile);
   if(previous.rowCount){
    const beforeJson=JSON.stringify(before),nextJson=JSON.stringify(profile);
    if(beforeJson!==nextJson)await archiveProfessorProfileVersion(userId,client,'before-save',before)
   }
-  if(syncShared)for(const cls of profile.classes||[]){
+  if(syncShared)for(const cls of [...profile.classes].sort((a,b)=>a.sharedClassId.localeCompare(b.sharedClassId))){
    const sharedClassId=String(cls.sharedClassId||'');if(!sharedClassId)continue;
    const membership=await client.query(`SELECT c.data,m.role FROM nataiji_professor_classrooms c JOIN nataiji_professor_class_members m ON m.class_id=c.class_id AND m.user_id=$2 WHERE c.class_id=$1 FOR UPDATE OF c`,[sharedClassId,userId]);
    if(!membership.rowCount){cls.sharedClassId='';continue}
@@ -290,6 +296,10 @@ async function saveProfessorProfile(userId,input,{syncShared=true}={}){
     const sharedData=professorSharedClassData(cls);
     await client.query('UPDATE nataiji_professor_classrooms SET data=$2::jsonb,updated_at=now() WHERE class_id=$1',[sharedClassId,JSON.stringify({...roomData,...sharedData})])
    }else applyProfessorSharedClassData(cls,roomData)
+  }
+  if(syncShared){
+   const conflict=await professorSharedSubjectConflict(userId,before,profile,client);
+   if(conflict)throw Object.assign(Error('shared_subject_taken'),{status:409,professorConflict:conflict});
   }
   // Restore surviving marks after the authoritative shared roster has been applied.
   // A stale former owner must not drop grades by sending an empty local roster.
@@ -541,11 +551,23 @@ app.put('/api/professor/profile',auth,professorSpaceActor,async(req,res)=>{
  const before=await loadProfessorProfile(req.user.id),incoming={...(req.body?.profile||{})};
  // Older cached clients do not know these fields; preserve them when omitted.
  for(const key of ['wilaya','wilayaFr','district','districtFr','onboardingComplete'])if(!Object.hasOwn(incoming,key))incoming[key]=before[key];
+ if(Array.isArray(incoming.classes)){
+  const modes=new Map(before.classes.map(c=>[c.id,c.managementMode]));
+  incoming.classes=incoming.classes.map(c=>c&&!Object.hasOwn(c,'managementMode')&&modes.has(c.id)?{...c,managementMode:modes.get(c.id)}:c);
+ }
+ if(Array.isArray(incoming.assignments)&&incoming.assignments.length>160)return res.status(400).json({error:'professor_assignment_limit'});
  const candidate=preserveArchivedAssignments(before,preserveProfessorMarks(before,incoming));
  if(before.classes.some(c=>c.sharedClassId&&!candidate.classes.some(n=>n.id===c.id))||before.assignments.some(a=>before.classes.some(c=>c.id===a.classId&&c.sharedClassId)&&!candidate.assignments.some(n=>n.id===a.id)))return res.status(409).json({error:'use_collaboration_actions'});
  const conflict=await professorSharedSubjectConflict(req.user.id,before,candidate);
  if(conflict)return res.status(409).json({error:'shared_subject_taken',subject:conflict.subject,subjectKey:conflict.subjectKey,sharedClassId:conflict.sharedClassId});
- let profile=await saveProfessorProfile(req.user.id,candidate),classLinks=await professorClassLinks(profile,req.user.id);profile=cleanProfessorProfile(profile);res.json({ok:true,profile,classLinks})
+ try{
+  const profile=await saveProfessorProfile(req.user.id,candidate),classLinks=await professorClassLinks(profile,req.user.id);
+  res.json({ok:true,profile:cleanProfessorProfile(profile),classLinks});
+ }catch(err){
+  if(err.professorConflict)return res.status(409).json({error:'shared_subject_taken',...err.professorConflict});
+  if(err.message==='use_collaboration_actions')return res.status(409).json({error:err.message});
+  throw err;
+ }
 });
 app.get('/api/professor/integrity',auth,professorSpaceActor,async(req,res)=>{
  if(req.user.role!=='professor')return res.status(403).json({error:'forbidden'});if(!pool)return res.status(503).json({error:'durable_storage_required'});
@@ -652,25 +674,42 @@ app.get('/api/professor/classes/:localClassId/results',auth,professorSpaceActor,
  if(req.user.role!=='professor')return res.status(403).json({error:'forbidden'});if(!pool)return res.status(503).json({error:'durable_storage_required'});
  const localClassId=String(req.params.localClassId||''),profile=await loadProfessorProfile(req.user.id),local=profile.classes.find(x=>String(x.id)===localClassId);
  if(!local)return res.status(404).json({error:'professor_class_not_found'});
- if(!String(local.sharedClassId||''))return res.status(409).json({error:'collective_mode_required'});
- const term=Math.max(1,Math.min(3,Number(req.query.term)||1)),result=await professorAggregatedResults(req.user.id,localClassId,term);
+ const mode=String(req.query.mode||'collective');
+ if(!['individual','collective','own'].includes(mode))return res.status(400).json({error:'invalid_report_mode'});
+ if(mode==='collective'&&!local.sharedClassId)return res.status(409).json({error:'collective_mode_required'});
+ if(mode==='individual'&&(local.sharedClassId||local.managementMode!=='individual'))return res.status(409).json({error:'individual_mode_required'});
+ const term=Math.max(1,Math.min(3,Number(req.query.term)||1)),annual=term===3&&req.query.period!=='term';
+ const result=await professorAggregatedResults(req.user.id,localClassId,term,{annual,own:mode==='own'});
  if(!result)return res.status(404).json({error:'professor_class_not_found'});
  res.json({ok:true,...result})
 });
 app.post('/api/professor/classes/:localClassId/share',auth,professorSpaceActor,async(req,res)=>{
  if(req.user.role!=='professor')return res.status(403).json({error:'forbidden'});if(!pool)return res.status(503).json({error:'durable_storage_required'});
- const localClassId=String(req.params.localClassId||''),profile=await loadProfessorProfile(req.user.id),cls=profile.classes.find(x=>x.id===localClassId);if(!cls)return res.status(404).json({error:'professor_class_not_found'});
- if(cls.sharedClassId){
-  const q=await pool.query(`SELECT c.class_id,c.join_code,(SELECT count(*)::int FROM nataiji_professor_class_members mm WHERE mm.class_id=c.class_id) AS member_count FROM nataiji_professor_classrooms c JOIN nataiji_professor_class_members m ON m.class_id=c.class_id AND m.user_id=$2 WHERE c.class_id=$1`,[cls.sharedClassId,req.user.id]);
-  if(q.rowCount)return res.json({ok:true,localClassId,sharedClassId:q.rows[0].class_id,code:q.rows[0].join_code,memberCount:Number(q.rows[0].member_count)||1,profile})
-  cls.sharedClassId=''
- }
- const sharedClassId=crypto.randomUUID();let code='',tries=0;
- while(tries++<8){const candidate=professorJoinCode(),exists=await pool.query('SELECT 1 FROM nataiji_professor_classrooms WHERE join_code=$1',[candidate]);if(!exists.rowCount){code=candidate;break}}
- if(!code)return res.status(500).json({error:'class_code_generation_failed'});
+ const localClassId=String(req.params.localClassId||'');await loadProfessorProfile(req.user.id);
  const client=await pool.connect();
- try{await client.query('BEGIN');await client.query('INSERT INTO nataiji_professor_classrooms(class_id,owner_user_id,join_code,data) VALUES($1,$2,$3,$4::jsonb)',[sharedClassId,req.user.id,code,JSON.stringify({name:cls.name,levelCode:cls.levelCode||inferProfessorLevelCode(cls.name),branchCode:cls.branchCode||'',students:cls.students||[]})]);await client.query('INSERT INTO nataiji_professor_class_members(class_id,user_id,role) VALUES($1,$2,$3)',[sharedClassId,req.user.id,'owner']);cls.sharedClassId=sharedClassId;await client.query('INSERT INTO nataiji_professor_profiles(user_id,data,updated_at) VALUES($1,$2::jsonb,now()) ON CONFLICT(user_id) DO UPDATE SET data=EXCLUDED.data,updated_at=now()',[req.user.id,JSON.stringify(cleanProfessorProfile(profile))]);await client.query('COMMIT')}catch(e){await client.query('ROLLBACK');throw e}finally{client.release()}
- res.status(201).json({ok:true,localClassId,sharedClassId,code,memberCount:1,profile:cleanProfessorProfile(profile)})
+ try{
+  await client.query('BEGIN');
+  const locked=await client.query('SELECT data FROM nataiji_professor_profiles WHERE user_id=$1 FOR UPDATE',[req.user.id]);
+  const profile=cleanProfessorProfile(locked.rows[0]?.data||{}),cls=profile.classes.find(x=>x.id===localClassId);
+  if(!cls){await client.query('ROLLBACK');return res.status(404).json({error:'professor_class_not_found'})}
+  if(cls.sharedClassId){
+   const q=await client.query(`SELECT c.class_id,c.join_code,(SELECT count(*)::int FROM nataiji_professor_class_members mm WHERE mm.class_id=c.class_id) AS member_count FROM nataiji_professor_classrooms c JOIN nataiji_professor_class_members m ON m.class_id=c.class_id AND m.user_id=$2 WHERE c.class_id=$1`,[cls.sharedClassId,req.user.id]);
+   await client.query('COMMIT');
+   if(!q.rowCount)return res.status(409).json({error:'shared_membership_removed'});
+   return res.json({ok:true,localClassId,sharedClassId:q.rows[0].class_id,code:q.rows[0].join_code,memberCount:Number(q.rows[0].member_count)||1,profile})
+  }
+  const sharedClassId=crypto.randomUUID();let code='';
+  for(let attempt=0;attempt<8&&!code;attempt++){
+   const candidate=professorJoinCode();
+   const result=await client.query('INSERT INTO nataiji_professor_classrooms(class_id,owner_user_id,join_code,data) VALUES($1,$2,$3,$4::jsonb) ON CONFLICT (join_code) DO NOTHING RETURNING class_id',[sharedClassId,req.user.id,candidate,JSON.stringify(professorSharedClassData(cls))]);
+   if(result.rowCount)code=candidate;
+  }
+  if(!code){await client.query('ROLLBACK');return res.status(500).json({error:'class_code_generation_failed'})}
+  await client.query('INSERT INTO nataiji_professor_class_members(class_id,user_id,role) VALUES($1,$2,$3)',[sharedClassId,req.user.id,'owner']);
+  cls.sharedClassId=sharedClassId;
+  await client.query('UPDATE nataiji_professor_profiles SET data=$2::jsonb,updated_at=now() WHERE user_id=$1',[req.user.id,JSON.stringify(profile)]);
+  await client.query('COMMIT');res.status(201).json({ok:true,localClassId,sharedClassId,code,memberCount:1,profile})
+ }catch(e){await client.query('ROLLBACK');throw e}finally{client.release()}
 });
 app.post('/api/professor/classes/join',classJoinRate,auth,professorSpaceActor,async(req,res)=>{
  if(req.user.role!=='professor')return res.status(403).json({error:'forbidden'});if(!pool)return res.status(503).json({error:'durable_storage_required'});
@@ -685,6 +724,7 @@ app.post('/api/professor/classes/join',classJoinRate,auth,professorSpaceActor,as
   if((data.removedUserIds||[]).includes(String(req.user.id))){await client.query('ROLLBACK');return res.status(403).json({error:'shared_membership_removed'})}
   cls=requestedLocalId?profile.classes.find(x=>x.id===requestedLocalId):null;
   const existing=profile.classes.find(x=>x.sharedClassId===shared.class_id);if(existing)cls=existing;
+  if(cls&&!cls.sharedClassId&&(cls.students.length||profile.assignments.some(a=>a.classId===cls.id))){await client.query('ROLLBACK');return res.status(409).json({error:'class_contains_records'})}
   if(cls?.sharedClassId&&cls.sharedClassId!==shared.class_id){await client.query('ROLLBACK');return res.status(409).json({error:'professor_class_already_linked'})}
   await archiveProfessorProfileVersion(req.user.id,client,'before-join',profile);
   if(!cls){cls={id:crypto.randomUUID(),name:'قسم',students:[],sharedClassId:shared.class_id};profile.classes.push(cls)}
