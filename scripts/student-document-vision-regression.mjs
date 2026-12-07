@@ -39,7 +39,7 @@ test('Gemini quota, invalid key and truncated output cannot masquerade as names'
 });
 test('unavailable default Gemini model retries once with compatible Flash',async()=>{
  let calls=0;const names=[{text:'محمد محمدن',uncertain:false}];
- const result=await recognizeStudentDocument(image,{env:{GEMINI_API_KEY:'test'},fetchImpl:async url=>{calls++;if(calls===1)return {ok:false,status:404};assert.match(url,/gemini-2.5-flash:generateContent$/);return {ok:true,json:async()=>({candidates:[{finishReason:'STOP',content:{parts:[{text:JSON.stringify({names})}]}}]})}}});assert.equal(calls,2);assert.deepEqual(result.names,names);
+ const result=await recognizeStudentDocument(image,{env:{GEMINI_API_KEY:'test'},fetchImpl:async url=>{calls++;if(calls===1)return {ok:false,status:404};assert.match(url,/gemini-3.5-flash-lite:generateContent$/);return {ok:true,json:async()=>({candidates:[{finishReason:'STOP',content:{parts:[{text:JSON.stringify({names})}]}}]})}}});assert.equal(calls,2);assert.deepEqual(result.names,names);
 });
 
 test('detail OCR keeps a guardian phone tied to the correct original student row',async()=>{
@@ -64,13 +64,13 @@ test('discovers a third Gemini model after 503 and 404 without calling OpenAI',a
 test('tries another listed model when the first discovered model is overloaded',async()=>{
  const calls=[];
  const names=[{text:'أسماء أحمد',uncertain:false},{text:'Aïcha Salem',uncertain:false}];
- const available=['gemini-flash-latest','gemini-3-flash','gemini-3-flash-lite'];
+ const available=['gemini-flash-latest','gemini-3.6-flash-lite','gemini-3-flash-lite'];
  const result=await recognizeStudentDocument(image,{env,fetchImpl:async url=>{
   calls.push(url);
   if(url.includes('?pageSize='))return {ok:true,json:async()=>({models:available.map(name=>({name:'models/'+name,supportedGenerationMethods:['generateContent']}))})};
   if(url.endsWith('/gemini-3.1-flash-lite:generateContent'))throw new DOMException('timeout','TimeoutError');
-  if(url.endsWith('/gemini-2.5-flash:generateContent'))return {ok:false,status:404};
-  if(url.endsWith('/gemini-3-flash:generateContent'))return {ok:false,status:503};
+  if(url.endsWith('/gemini-3.5-flash-lite:generateContent'))return {ok:false,status:404};
+  if(url.endsWith('/gemini-3.6-flash-lite:generateContent'))return {ok:false,status:503};
   assert.match(url,/gemini-3-flash-lite:generateContent$/);
   return reply(names);
  }});
@@ -87,12 +87,12 @@ test('discovery failure preserves the last Gemini error',async()=>{
  assert.equal(visionConfigured({OPENAI_API_KEY:'unused'}),false);
 });
 
-test('chooses the newer stable Flash model before retired versions or aliases',async()=>{
+test('tries the stable transcription model before newer general-purpose models or aliases',async()=>{
  const names=[{text:'سلمى محمد',uncertain:false}];
  const result=await recognizeStudentDocument(image,{env,fetchImpl:async(url,options)=>{
-  if(url.includes('?pageSize='))return {ok:true,json:async()=>({models:['gemini-2.5-flash-lite','gemini-flash-latest','gemini-3.5-flash'].map(name=>({name:'models/'+name,supportedGenerationMethods:['generateContent']}))})};
+  if(url.includes('?pageSize='))return {ok:true,json:async()=>({models:['gemini-2.5-flash-lite','gemini-3.8-flash','gemini-3.7-flash','gemini-flash-latest','gemini-3.5-flash'].map(name=>({name:'models/'+name,supportedGenerationMethods:['generateContent']}))})};
   if(url.endsWith('/gemini-3.1-flash-lite:generateContent'))return {ok:false,status:503};
-  if(url.endsWith('/gemini-2.5-flash:generateContent'))return {ok:false,status:404};
+  if(url.endsWith('/gemini-3.5-flash-lite:generateContent'))return {ok:false,status:404};
   assert.match(url,/gemini-3\.5-flash:generateContent$/);
   assert.deepEqual(JSON.parse(options.body).generationConfig.thinkingConfig,{thinkingLevel:'MINIMAL'});
   return reply(names);
