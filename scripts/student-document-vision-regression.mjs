@@ -86,3 +86,16 @@ test('discovery failure preserves the last Gemini error',async()=>{
  }}),/vision_busy/);
  assert.equal(visionConfigured({OPENAI_API_KEY:'unused'}),false);
 });
+
+test('chooses the newer stable Flash model before retired versions or aliases',async()=>{
+ const names=[{text:'سلمى محمد',uncertain:false}];
+ const result=await recognizeStudentDocument(image,{env,fetchImpl:async(url,options)=>{
+  if(url.includes('?pageSize='))return {ok:true,json:async()=>({models:['gemini-2.5-flash-lite','gemini-flash-latest','gemini-3.5-flash'].map(name=>({name:'models/'+name,supportedGenerationMethods:['generateContent']}))})};
+  if(url.endsWith('/gemini-3.1-flash-lite:generateContent'))return {ok:false,status:503};
+  if(url.endsWith('/gemini-2.5-flash:generateContent'))return {ok:false,status:404};
+  assert.match(url,/gemini-3\.5-flash:generateContent$/);
+  assert.deepEqual(JSON.parse(options.body).generationConfig.thinkingConfig,{thinkingLevel:'MINIMAL'});
+  return reply(names);
+ }});
+ assert.deepEqual(result.names,names);
+});
