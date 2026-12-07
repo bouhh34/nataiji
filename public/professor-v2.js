@@ -134,6 +134,10 @@ function modeLabel(mode){
 function modeOptions(){
  return ['own','individual','collective'].map(mode=>`<option value="${mode}">${modeLabel(mode)}</option>`).join('');
 }
+function gradeClassOption(cls,selected){
+ const label=classDisplayName(cls)+' · '+modeLabel(classManagementMode(cls));
+ return `<option value="${esc(cls.id)}" ${selected?'selected':''}>${esc(label)}</option>`;
+}
 function classDisplayName(cls){
  const name=profClass(cls?.name||''),code=String(cls?.levelCode||'').trim(),branch=String(cls?.branchCode||'').trim(),norm=v=>String(v||'').toLowerCase().replace(/[\s._-]+/g,'');
  let out=code&&name&&!norm(name).includes(norm(code))?name+' · '+code:name||code;
@@ -241,7 +245,7 @@ async function saveProfile(message=''){
  confirmedProfile=normalize(r.profile);if(JSON.stringify(profile)===sentJson)profile=normalize(r.profile);
  overlayDrafts();links=r.classLinks||links||{};cacheVerifiedProfessorProfile();if(message)toast(message);return r
 }
-function gradeStatus(text){const el=q('#pv2SaveState');if(el){el.textContent=text;el.setAttribute('role','status');el.setAttribute('aria-live','polite')}}
+function gradeStatus(text){const el=q('#pv2GradeFeedback');if(el)el.textContent=text}
 function updateSyncStatus(){
  const count=gradeJournal?.rows.size||0,unavailable=gradeJournal&&!gradeJournal.available;
  let text=unavailable?tr('تعذر حفظ المسودة على الجهاز؛ لا تغلق التطبيق قبل الحفظ على الخادم.','Brouillon local indisponible : gardez l’application ouverte jusqu’à l’enregistrement serveur.'):
@@ -253,10 +257,14 @@ function updateSyncStatus(){
  const banner=q('#profSyncStatus');if(banner){
   const offline=navigator.onLine===false||window.__nataijiOfflineActive;
   banner.dataset.state=syncError||unavailable?'error':count||offline?'pending':'saved';
-  const compact=banner.closest('.compact-classes,.compact-roster')&&banner.dataset.state!=='error';
-  q('[data-sync-text]',banner).textContent=compact?(count?tr(count+' بانتظار المزامنة',count+' à synchroniser'):offline?tr('دون اتصال','Hors connexion'):tr('✓ محفوظ','✓ Enregistré')):text;
-  banner.title=text;q('#profSyncRetry',banner).hidden=!count;q('#profSyncReview',banner).hidden=!syncError;q('#profSyncRetry',banner).disabled=!!gradeSaveInFlight}
- gradeStatus(text)
+  q('[data-sync-text]',banner).textContent=banner.dataset.state==='error'?text:
+   count?tr('محفوظ محليًا · '+count+' للمزامنة','Enregistré ici · '+count+' à synchroniser'):
+   offline?tr('دون اتصال','Hors connexion'):tr('✓ محفوظ','✓ Enregistré');
+  banner.title=text;
+  q('#profSyncRetry',banner).hidden=!count;
+  q('#profSyncReview',banner).hidden=!syncError;
+  q('#profSyncRetry',banner).disabled=!!gradeSaveInFlight;
+ }
 }
 function currentGradeSaveContext(){const m=String(currentView||'').match(/^grade:([^:]+):([123])$/);return m?{assignmentId:m[1],term:Number(m[2])}:null}
 function professorGradeRows(ctx){
@@ -390,15 +398,27 @@ async function archiveAssignment(id,restore=false){
  const m=modal(restore?tr('استرجاع المادة','Restaurer la matière'):tr('إزالة المادة من موادي','Retirer la matière de mes matières'),`<p><b>${esc(profSubject(a.subject))} · ${esc(classDisplayName(classById(a.classId)))}</b></p><p>${restore?tr('ستعود المادة إلى قائمة موادي بدرجاتها المحفوظة.','La matière retrouvera sa place avec ses notes enregistrées.'):tr('ستُنقل المادة إلى المؤرشفة وتبقى درجاتها محفوظة في الحساب والنتائج الجماعية. يمكنك استرجاعها لاحقًا. لن يُحذف القسم أو أي تلميذ.','La matière sera archivée. Ses notes resteront dans votre compte et les résultats collectifs. Vous pourrez la restaurer. La classe et les élèves seront conservés.')}</p><button class="primary" id="profConfirmArchive">${restore?tr('استرجاع','Restaurer'):tr('تأكيد الإزالة والأرشفة','Confirmer et archiver')}</button><p class="professor-msg" role="status"></p>`);
  q('#profConfirmArchive',m.wrap).onclick=async e=>{e.target.disabled=true;try{await api('/api/professor/assignments/'+encodeURIComponent(id)+'/archive',{method:'POST',body:JSON.stringify({restore})});await refreshProfile();m.close();renderGrades();toast(tr('تم حفظ التغيير','Modification enregistrée'))}catch(err){q('.professor-msg',m.wrap).textContent=collaborationError(err);e.target.disabled=false}}
 }
+function canLeaveProfessorClass(link){return !!link&&(link.role!=='owner'||Number(link.memberCount)===1)}
+async function leaveProfessorClass(classId,button,message){
+ if(!canLeaveProfessorClass(linkFor(classId)))return;
+ if(!confirm(tr('مغادرة القسم؟ تبقى النتائج السابقة في القسم وتبقى لك نسخة خاصة.','Quitter la classe ? Les résultats précédents restent dans la classe et vous gardez une copie privée.')))return;
+ button.disabled=true;
+ try{
+  if(!await flushGradeAutosave()){message.textContent=tr('زامن المسودات أولًا.','Synchronisez les brouillons.');return}
+  await api('/api/professor/classes/'+encodeURIComponent(classId)+'/link',{method:'DELETE',body:'{}'});
+  await refreshProfile();button.closest('.professor-modal')?.remove();renderCurrent();
+  toast(tr('غادرت القسم. نسختك الخاصة محفوظة.','Classe quittée. Votre copie privée est conservée.'));
+ }catch(e){message.textContent=collaborationError(e)}
+ finally{button.disabled=false}
+}
 async function openClassMembers(classId){
  if(!await flushGradeAutosave()){toast(tr('زامن المسودات أولًا.','Synchronisez les brouillons.'));return}
  await refreshProfile();const l=linkFor(classId);if(!l){renderCurrent();return}
  const m=modal(tr('المشاركون وصلاحيات القسم','Participants et droits de la classe'),`<p role="status">${tr('جاري التحميل…','Chargement…')}</p>`);
  try{
   const data=await api('/api/professor/classes/'+encodeURIComponent(classId)+'/members'),owner=data.role==='owner',body=q('.professor-modal-body',m.wrap);
-  body.innerHTML=`<p>${tr('مسؤول القسم يدير التلاميذ والمشاركين. كل أستاذ يدير درجات مواده فقط. عند المغادرة تبقى النتائج السابقة محفوظة في القسم وتبقى لك نسخة خاصة.','Le responsable gère les élèves et les participants. Chaque professeur gère ses notes. Après un départ, les résultats restent dans la classe et une copie privée est conservée.')}</p>${data.members.map(member=>`<article class="prof-member-row"><b>${esc(member.name)} ${member.own?tr('(أنت)','(vous)'):''}</b><small>${member.role==='owner'?tr('مسؤول القسم','Responsable'):tr('مشارك · درجات مواده فقط','Participant · notes de ses matières')}</small><p>${member.subjects.map(a=>esc(profSubject(a.subject))).join(' · ')||tr('لم يُضف مادة نشطة','Aucune matière active')}</p>${owner&&!member.own?`<button data-transfer-owner="${esc(member.userId)}">${tr('نقل المسؤولية إليه','Transférer la responsabilité')}</button><button data-remove-member="${esc(member.userId)}">${tr('إزالة المشاركة','Retirer la participation')}</button>`:''}</article>`).join('')}<button id="profLeaveClass">${tr('مغادرة القسم المشترك','Quitter la classe partagée')}</button><p class="professor-msg" role="status"></p>`;
+  body.innerHTML=`<p>${tr('مسؤول القسم يدير التلاميذ والمشاركين، وكل أستاذ يدير درجات مواده.','Le responsable gère les élèves et les participants. Chaque professeur gère ses propres notes.')}</p>${data.members.map(member=>`<article class="prof-member-row"><b>${esc(member.name)} ${member.own?tr('(أنت)','(vous)'):''}</b><small>${member.role==='owner'?tr('مسؤول القسم','Responsable'):tr('مشارك · درجات مواده فقط','Participant · notes de ses matières')}</small><p>${member.subjects.map(a=>esc(profSubject(a.subject))).join(' · ')||tr('لم يُضف مادة نشطة','Aucune matière active')}</p>${owner&&!member.own?`<button data-transfer-owner="${esc(member.userId)}">${tr('نقل المسؤولية إليه','Transférer la responsabilité')}</button><button data-remove-member="${esc(member.userId)}">${tr('إزالة المشاركة','Retirer la participation')}</button>`:''}</article>`).join('')}<p class="professor-msg" role="status"></p>`;
   const act=async(button,path,method,payload,message)=>{if(!confirm(message))return;button.disabled=true;try{await api('/api/professor/classes/'+encodeURIComponent(classId)+path,{method,body:JSON.stringify(payload||{})});await refreshProfile();m.close();renderCurrent()}catch(err){q('.professor-msg',m.wrap).textContent=collaborationError(err);button.disabled=false}};
-  q('#profLeaveClass',body).onclick=e=>{if(owner&&data.members.length>1){q('.professor-msg',m.wrap).textContent=tr('انقل مسؤولية القسم إلى مشارك آخر أولًا، ثم غادر.','Transférez la responsabilité à un autre participant avant de partir.');return}void act(e.target,'/link','DELETE',{},tr('مغادرة القسم؟ ستبقى النتائج السابقة لدى القسم، وتبقى لك نسخة خاصة. لن تؤثر تعديلاتك اللاحقة على القسم المشترك.','Quitter la classe ? Les anciens résultats y resteront et vous garderez une copie privée. Vos modifications ultérieures ne toucheront plus cette classe.'))};
   qa('[data-transfer-owner]',body).forEach(b=>b.onclick=()=>act(b,'/owner','POST',{userId:b.dataset.transferOwner},tr('نقل مسؤولية التلاميذ والمشاركين إلى هذا الأستاذ؟ ستبقى مشاركًا بدرجات موادك.','Transférer la gestion des élèves et participants à ce professeur ? Vous resterez participant avec vos matières.')));
   qa('[data-remove-member]',body).forEach(b=>b.onclick=()=>act(b,'/members/'+encodeURIComponent(b.dataset.removeMember),'DELETE',{},tr('إزالة مشاركة هذا الأستاذ؟ ستبقى درجاته السابقة في القسم. لن يستطيع العودة بالرمز الحالي أو تعديل نتائج القسم بعد الإزالة.','Retirer ce participant ? Ses anciennes notes resteront. Il ne pourra plus rejoindre avec ce code ni modifier les résultats de la classe.')));
  }catch(e){q('.professor-modal-body',m.wrap).textContent=collaborationError(e)}
@@ -496,8 +516,8 @@ function renderGrades(classId='',term=1){
  currentView='grades';const el=root(),classes=displayClasses();
  const cls=classes.find(c=>String(c.id)===String(classId))||classes.find(c=>assignmentsForClass(c.id).length)||classes[0];
  const first=cls&&assignmentsForClass(cls.id)[0];if(first)return openGrades(first.id,term);
- const options=classes.map(c=>`<option value="${esc(c.id)}" ${c===cls?'selected':''}>${esc(classDisplayName(c))}</option>`).join('');
- el.innerHTML=`<div class="professor-shell prof-grade-reference">${topbar(tr('إدخال الدرجات','Saisie des notes'),'')}<section class="prof-grade-simple-head"><div><h1>${tr('إدخال الدرجات','Saisie des notes')}</h1></div></section><section class="professor-content prof-grade-teacher-style"><div class="prof-grade-context-selectors"><label><span>${tr('القسم','Classe')}</span><select id="pv2EmptyClass">${options}<option value="__add_class__">${tr('＋ إضافة قسم','＋ Ajouter une classe')}</option></select></label><label><span>${tr('المادة','Matière')}</span><button id="pv2EmptySubject" class="primary">${tr('＋ إضافة مادة','＋ Ajouter une matière')}</button></label></div>${cls?`<small>${modeLabel(classManagementMode(cls))}</small>`:''}
+ const options=classes.map(c=>gradeClassOption(c,c===cls)).join('');
+ el.innerHTML=`<div class="professor-shell prof-grade-reference">${topbar(tr('إدخال الدرجات','Saisie des notes'),'')}<section class="prof-grade-simple-head"><div><h1>${tr('إدخال الدرجات','Saisie des notes')}</h1></div></section><section class="professor-content prof-grade-teacher-style"><div class="prof-grade-context-selectors"><label><span>${tr('القسم','Classe')}</span><select id="pv2EmptyClass">${options}<option value="__add_class__">${tr('＋ إضافة قسم','＋ Ajouter une classe')}</option></select></label><label><span>${tr('المادة','Matière')}</span><button id="pv2EmptySubject" class="primary">${tr('＋ إضافة مادة','＋ Ajouter une matière')}</button></label></div>
  ${cls&&classManagementMode(cls)==='individual'?`<button type="button" id="pv2AddCurriculum">${tr('إضافة المواد المعتمدة دفعة واحدة','Ajouter toutes les matières officielles')}</button>`:''}
  <div class="professor-empty"><p>${tr('أضف مادة للبدء','Ajoutez une matière pour commencer')}</p></div></section>${archivedAssignmentsPanel()}${nav('grades')}</div>`;
  bindTop(el);bindNav(el);bindCollaborationActions(el);updateSyncStatus();
@@ -512,12 +532,13 @@ function renderClasses(){
  const cards=displayClasses().map(cls=>{
   const id=esc(cls.id),students=(cls.students||[]).length;
   return `<article class="prof-class-card prof-student-class-card compact-class">
+   <div class="compact-class-summary">
+    <b><bdi>${esc(classDisplayName(cls))}</bdi></b>
+    <span>${students} ${tr('تلميذ','élève(s)')} · ${modeLabel(classManagementMode(cls))}</span>
+   </div>
    <div class="compact-class-row">
-    <button type="button" class="compact-class-open" data-manage-class="${id}">
-     <b><bdi>${esc(classDisplayName(cls))}</bdi></b>
-     <span>${students} ${tr('تلميذ','élève(s)')} · ${modeLabel(classManagementMode(cls))}</span><small>${tr('عرض التلاميذ','Voir les élèves')}</small>
-    </button>
-    <button type="button" class="compact-class-options" data-class-options="${id}" >${tr('إدارة القسم','Gérer la classe')}</button>
+    <button type="button" class="compact-class-open" data-manage-class="${id}">${professorMoreIcon('students')}${tr('عرض التلاميذ','Voir les élèves')}</button>
+    <button type="button" class="compact-class-options" data-class-options="${id}">${professorMoreIcon('settings')}${tr('إدارة القسم','Gérer la classe')}</button>
    </div>
   </article>`;
  }).join('');
@@ -533,29 +554,36 @@ function renderClasses(){
  q('#profClassAdd',el).onclick=()=>openAssignment('','new',true);
  q('#profClassJoin',el).onclick=openJoinClass;
  qa('[data-manage-class]',el).forEach(b=>b.onclick=()=>openClass(b.dataset.manageClass));
- qa('[data-class-options]',el).forEach(b=>b.onclick=()=>{renderMore();openClassManagement(b.dataset.classOptions)});
+ qa('[data-class-options]',el).forEach(b=>b.onclick=()=>openClassManagement(b.dataset.classOptions));
 }
 function openClassManagement(selectedId=''){
- const classes=displayClasses();
- const m=modal(tr('إدارة الأقسام','Gestion des classes'),classes.length?`
-  <label>${tr('القسم','Classe')}<select id="profManageClassSelect">${classes.map(c=>`<option value="${esc(c.id)}">${esc(classDisplayName(c))}</option>`).join('')}</select></label>
-  <small id="profManageMode"></small><button type="button" id="pv2ShareClass"></button>
-  <button type="button" id="pv2ManageMembers">${tr('المشاركون والمغادرة','Participants et départ')}</button>
-  <button type="button" id="profManageClassSettings">${tr('إعدادات القسم','Paramètres de la classe')}</button>`:
+ const classes=displayClasses(),fixedClass=classes.find(cls=>cls.id===selectedId);
+ const m=modal(tr('إدارة القسم','Gérer la classe'),classes.length?`
+  ${fixedClass?'':`<label>${tr('القسم','Classe')}<select id="profManageClassSelect">${classes.map(cls=>`<option value="${esc(cls.id)}">${esc(classDisplayName(cls))}</option>`).join('')}</select></label>`}
+  <div id="profManageDetails" class="class-management-details"></div>
+  <div id="profManageActions" class="class-management-actions"></div>
+  <p class="professor-msg" role="status"></p>`:
   `<p>${tr('لا توجد أقسام بعد.','Aucune classe pour le moment.')}</p>`);
  if(!classes.length)return;
- const select=q('#profManageClassSelect',m.wrap),share=q('#pv2ShareClass',m.wrap),members=q('#pv2ManageMembers',m.wrap);
- if(classes.some(c=>c.id===selectedId))select.value=selectedId;
+ const select=q('#profManageClassSelect',m.wrap),details=q('#profManageDetails',m.wrap),actions=q('#profManageActions',m.wrap),message=q('.professor-msg',m.wrap);
+ const action=(id,icon,label)=>`<button type="button" id="${id}">${professorMoreIcon(icon)}<span>${label}</span></button>`;
  const update=()=>{
-  const link=linkFor(select.value);
-  q('#profManageMode',m.wrap).textContent=modeLabel(classManagementMode(classById(select.value)));
-  share.textContent=link?tr('رمز القسم','Code de la classe'):tr('إنشاء رمز القسم','Créer le code de la classe');
-  members.hidden=!link;
+  const cls=fixedClass||classById(select.value),id=cls.id,link=linkFor(id),isPrivate=!cls.sharedClassId&&!link;
+  details.innerHTML=`<strong><bdi>${esc(classDisplayName(cls))}</bdi></strong><small id="profManageMode">${modeLabel(classManagementMode(cls))} · ${cls.students?.length||0} ${tr('تلميذ','élève(s)')}</small>`;
+  actions.innerHTML=`
+   ${isPrivate||link?action('pv2ShareClass','link',link?tr('رمز القسم','Code de la classe'):tr('مشاركة القسم','Partager la classe')):''}
+   ${isPrivate?action('profManageClassSettings','settings',tr('تغيير طريقة الإدارة','Changer le mode de gestion')):''}
+   ${link?action('pv2ManageMembers','students',tr('المشاركون','Participants')):''}
+   ${canLeaveProfessorClass(link)?action('profLeaveClass','logout',tr('مغادرة القسم','Quitter la classe')):''}
+   ${link?.role==='owner'&&Number(link.memberCount)>1?`<small>${tr('انقل المسؤولية من قائمة المشاركين لتتمكن من المغادرة.','Transférez la responsabilité depuis les participants pour pouvoir quitter la classe.')}</small>`:''}`;
+  message.textContent='';
+  q('#pv2ShareClass',actions)?.addEventListener('click',()=>{m.close();void shareClass(id)});
+  q('#pv2ManageMembers',actions)?.addEventListener('click',()=>{m.close();void openClassMembers(id)});
+  q('#profManageClassSettings',actions)?.addEventListener('click',()=>{m.close();openClassSettings(id)});
+  q('#profLeaveClass',actions)?.addEventListener('click',e=>void leaveProfessorClass(id,e.currentTarget,message));
  };
- select.onchange=update;update();
- share.onclick=()=>{m.close();void shareClass(select.value)};
- members.onclick=()=>{m.close();void openClassMembers(select.value)};
- q('#profManageClassSettings',m.wrap).onclick=()=>{m.close();openClassSettings(select.value)};
+ if(select)select.onchange=update;
+ update();
 }
 function openClassSubjects(id){
  const cls=classById(id);if(!cls)return;
@@ -587,11 +615,9 @@ async function addOfficialCurriculum(cls,button,onDone){
 }
 function openClassSettings(id){
  const cls=classById(id);if(!cls)return;
- const link=linkFor(id);
+ if(cls.sharedClassId||linkFor(id))return;
  const m=modal(tr('إعدادات القسم','Paramètres de la classe'),`<h3 dir="auto">${esc(classDisplayName(cls))}</h3>
-  ${link?`<p>${modeLabel('collective')} · ${professorCount(link.memberCount)}</p><button type="button" id="pv2ClassParticipants">${tr('المشاركون والمغادرة','Participants et départ')}</button>`:
-   `<label>${tr('اسم القسم','Nom de la classe')}<input id="pv2RenameClass" maxlength="100" value="${esc(cls.name)}"></label><label>${tr('إدارة النتائج','Gestion des résultats')}<select id="pv2ChangeManagement">${modeOptions()}</select></label><button type="button" class="primary" id="pv2SaveClassName">${tr('حفظ','Enregistrer')}</button><p class="professor-msg" role="status"></p>`}`);
- if(link){q('#pv2ClassParticipants',m.wrap).onclick=()=>{m.close();void openClassMembers(id)};return}
+   <label>${tr('اسم القسم','Nom de la classe')}<input id="pv2RenameClass" maxlength="100" value="${esc(cls.name)}"></label><label>${tr('إدارة النتائج','Gestion des résultats')}<select id="pv2ChangeManagement">${modeOptions()}</select></label><button type="button" class="primary" id="pv2SaveClassName">${tr('حفظ','Enregistrer')}</button><p class="professor-msg" role="status"></p>`);
  const management=q('#pv2ChangeManagement',m.wrap);management.value=classManagementMode(cls);
  q('#pv2SaveClassName',m.wrap).onclick=async e=>{
   const b=e.currentTarget,msg=q('.professor-msg',m.wrap),name=q('#pv2RenameClass',m.wrap).value.trim();
@@ -1206,13 +1232,13 @@ function openGrades(id,term=1){
  term=Math.max(1,Math.min(3,Number(term)||1));const a=profile.assignments.find(x=>x.id===id);if(!a||a.archived)return;currentView='grade:'+id+':'+term;
  const cls=classById(a.classId),students=cls?.students||[],marks=marksFor(id),l=linkFor(a.classId),canManageRoster=!l||l.role==='owner',coefficient=coefficientOf(a),showAnnual=term===3,avgHead=termAverageLabel(term);
  const gradeClasses=displayClasses(),siblingSubjects=assignmentsForClass(a.classId);
- const classOptions=gradeClasses.map(c=>{const linked=linkFor(c.id);return `<option value="${esc(c.id)}" ${String(c.id)===String(a.classId)?'selected':''}>${linked?esc(tr('مشترك · ','Partagée · ')):''}${esc(classDisplayName(c))}</option>`}).join('')+`<option value="__add_class__">${tr('＋ إضافة قسم','＋ Ajouter une classe')}</option>`;
+ const classOptions=gradeClasses.map(c=>gradeClassOption(c,String(c.id)===String(a.classId))).join('')+`<option value="__add_class__">${tr('＋ إضافة قسم','＋ Ajouter une classe')}</option>`;
  const subjectOptions=siblingSubjects.map(subject=>`<option value="${esc(subject.id)}" ${String(subject.id)===String(a.id)?'selected':''}>${esc(profSubject(subject.subject))}</option>`).join('')+`<option value="__add_subject__">${tr('＋ إضافة مادة','＋ Ajouter une matière')}</option>`;
- const rows=students.map((s,i)=>{
+ const rows=students.map(s=>{
   const m=marks[s.id]||{},rec=ensureProfessorTerm(m,term),annualAvg=showAnnual?annualSubjectResult(m):null,names=profStudentNamePair(s),mainName=fr()?(names.fr||names.ar):(names.ar||names.fr),subName=fr()?(names.ar||names.fr):(names.fr||names.ar),mainDir=fr()?'ltr':'rtl',subDir=fr()?'rtl':'ltr';
   const testAbsent=professorIsAbsent(rec.tests[0]),examAbsent=professorIsAbsent(rec.exam),termDisplay=professorTermAverageDisplay(m,term);
   return `<tr data-prof-grade-card="${esc(s.id)}">
-   <td class="prof-grade-table-call">${esc(s.callNumber||i+1)}</td>
+   <td class="prof-grade-table-call">${esc(s.callNumber??'—')}</td>
    <td class="prof-grade-table-name"><b dir="${mainDir}">${esc(mainName||'—')}</b><small dir="${subDir}">${esc(subName||'—')}</small></td>
    <td class="prof-grade-cell ${testAbsent?'is-absent':''}" data-grade-assessment="test"><input aria-label="${esc(tr('اختبار: ','Interrogation : ')+mainName)}" enterkeyhint="next" inputmode="decimal" data-test-index="0" data-sid="${esc(s.id)}" value="${esc(professorGradeDisplay(rec.tests[0],s))}" placeholder="—"><button type="button" class="prof-grade-absent" data-absent-kind="test" data-sid="${esc(s.id)}" aria-pressed="${testAbsent?'true':'false'}">${esc(professorAbsentLabel(s))}</button></td>
    <td class="prof-grade-cell ${examAbsent?'is-absent':''}" data-grade-assessment="exam"><input aria-label="${esc(tr('امتحان: ','Composition : ')+mainName)}" enterkeyhint="next" inputmode="decimal" data-exam="1" data-sid="${esc(s.id)}" value="${esc(professorGradeDisplay(rec.exam,s))}" placeholder="—"><button type="button" class="prof-grade-absent" data-absent-kind="exam" data-sid="${esc(s.id)}" aria-pressed="${examAbsent?'true':'false'}">${esc(professorAbsentLabel(s))}</button></td>
@@ -1223,15 +1249,15 @@ function openGrades(id,term=1){
  const el=root();el.innerHTML=`<div class="professor-shell prof-grade-reference">${topbar(tr('إدخال الدرجات','Saisie des notes'),l?tr('قسم مشترك','Classe partagée'):tr('موادي','Mes matières'))}
   <section class="prof-grade-simple-head">
    <button id="pv2BackGrade" class="prof-grade-back" aria-label="${tr('رجوع','Retour')}">‹</button>
-   <div><h1>${tr('إدخال الدرجات','Saisie des notes')}</h1><p>${l?tr('قسم مشترك · أدخل درجات مادتك فقط','Classe partagée · saisissez uniquement les notes de votre matière'):tr('موادي · إدخال سريع وواضح','Mes matières · saisie rapide et simple')}</p></div>
+   <h1>${tr('إدخال الدرجات','Saisie des notes')}</h1>
   </section>
   <section class="professor-content prof-grade-teacher-style">
    <div class="prof-grade-context-selectors">
-    <label><span>${tr('القسم','Classe')}${l?' · 🔗':''}</span><select id="pv2GradeClassSelect">${classOptions}</select></label>
+    <label><span>${tr('القسم','Classe')}</span><select id="pv2GradeClassSelect">${classOptions}</select></label>
     <label><span>${tr('المادة','Matière')}</span><select id="pv2GradeSubjectSelect">${subjectOptions}</select></label>
    </div>
-   <small>${modeLabel(classManagementMode(cls))}</small><button type="button" id="pv2ManageSubjects">${tr('إدارة المواد','Gérer les matières')}</button>
-   ${l?`<div class="prof-grade-shared-note"><b class="prof-shared-class-badge">${tr('مشترك','Partagée')}</b><span>${professorCount(l.memberCount)} · ${tr('كل أستاذ يحفظ درجات مادته بشكل مستقل','chaque professeur enregistre sa matière séparément')}</span></div>`:''}
+   <button type="button" id="pv2ManageSubjects">${tr('إدارة المواد','Gérer les matières')}</button>
+   ${duplicatedProfessorCalls(cls)?`<p class="compact-roster-lock" role="status">${tr('توجد أرقام نداء متكررة. راجعها في تبويب التلاميذ.','Des numéros d’appel sont en double. Vérifiez-les dans l’onglet Élèves.')}</p>`:''}
    <div class="prof-grade-subject-line"><span class="prof-grade-subject-icon">${esc(iconFor(a.subject))}</span><div><b>${esc(profSubject(a.subject))}</b><small>${tr('المعامل','Coefficient')} ×${coefficient}</small></div></div>
    <p class="prof-current-term">${esc(classDisplayName(cls))} · ${esc(profSubject(a.subject))} · ${tr('الفصل الحالي: ','Trimestre actuel : ')}${term}</p><div class="prof-term-tabs">${termTabs}</div>
    <div class="prof-grade-absence-tip"><span>i</span><p>${tr('غائب = 0 في الحساب، وإذا غاب عن الاختبار والامتحان يظهر المعدل «غائب».','Absent = 0 dans le calcul ; absent aux deux épreuves = moyenne « Absent ».')}</p></div>
@@ -1242,7 +1268,7 @@ function openGrades(id,term=1){
     </table>
    </div>
    <button class="primary prof-grade-save-main" id="pv2SaveGrades">${tr('حفظ الدرجات','Enregistrer les notes')}</button>
-   <div class="prof-save-bar"><span id="pv2SaveState">${tr('لا توجد تغييرات غير محفوظة','Aucune modification non enregistrée')}</span><small>${tr('تُحفظ التغييرات على الجهاز أولًا، ثم تُرسل عند توفر الاتصال.','Les modifications sont d’abord conservées sur cet appareil, puis envoyées dès que la connexion est disponible.')}</small></div>
+   <p id="pv2GradeFeedback" class="professor-msg" role="status"></p>
    <details class="prof-grade-tools"><summary>${tr('خيارات المادة','Options de la matière')}</summary><div><button id="pv2ArchiveAssignment">${tr('إزالة من موادي','Retirer de mes matières')}</button><button id="pv2OwnSubjectList">${tr('لائحة مادتي','Liste de ma matière')}</button><button id="pv2EditCoefficient">${tr('المعامل','Coefficient')} ×${coefficient}</button>${canManageRoster?`<button id="pv2AddStudentGrade">+ ${tr('إضافة تلميذ','Ajouter un élève')}</button>`:''}</div></details>${archivedAssignmentsPanel()}
   </section>${nav('grades')}</div>`;
  bindTop(el);bindNav(el);bindCollaborationActions(el);updateSyncStatus();
@@ -1282,7 +1308,7 @@ function openGrades(id,term=1){
   if(kind==='test')rec.tests[0]=next;else rec.exam=next;const inp=kind==='test'?q(`[data-test-index][data-sid="${CSS.escape(sid)}"]`,el):q(`[data-exam][data-sid="${CSS.escape(sid)}"]`,el);if(inp){inp.value=professorGradeDisplay(next,studentFor(sid));inp.setAttribute('aria-invalid','false')}recalc(sid);syncAssessment(sid,kind);scheduleGradeAutosave(sid)
  });
  const gradeInputs=qa('[data-test-index],[data-exam]',el);gradeInputs.forEach((inp,i)=>inp.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();if(validateProfessorGradeInput(inp)!==null)gradeInputs[i+1]?.focus()}}));
- q('#pv2SaveGrades',el).onclick=async()=>{const b=q('#pv2SaveGrades',el),fields=qa('.prof-grade-entry-list input,.prof-grade-entry-list button',el);if(!commitVisibleGradeInputs())return;gradeEditRevision++;b.disabled=true;fields.forEach(x=>x.disabled=true);try{const ok=await forceProfessorGradeSave();if(ok){const ctx=currentGradeSaveContext(),count=ctx?professorGradeRows(ctx).length:0;q('#pv2SaveState',el).textContent=tr('✓ تم حفظ والتحقق من جميع النتائج ('+count+' تلميذًا)','✓ Toutes les notes ont été enregistrées et vérifiées ('+count+' élève(s))');toast(tr('تم حفظ جميع النتائج','Toutes les notes sont enregistrées'))}}finally{fields.forEach(x=>x.disabled=false);b.disabled=false}}
+ q('#pv2SaveGrades',el).onclick=async()=>{const b=q('#pv2SaveGrades',el),fields=qa('.prof-grade-entry-list input,.prof-grade-entry-list button',el);if(!commitVisibleGradeInputs())return;gradeEditRevision++;b.disabled=true;fields.forEach(x=>x.disabled=true);try{const ok=await forceProfessorGradeSave();if(ok){gradeStatus('');toast(tr('تم حفظ جميع النتائج','Toutes les notes sont enregistrées'))}}finally{fields.forEach(x=>x.disabled=false);b.disabled=false}}
 }
 
 function resultText(v){return v==null?'—':Number(v).toFixed(2)}
@@ -1435,15 +1461,22 @@ function printClassList(data){
  printProfessorDocument(tr('اللائحة العامة للقسم','Liste générale de la classe'),body,{className:data.className,term:data.term,compact:true,subjectCount:data.subjects.length,titleAr:'اللائحة العامة للقسم',titleFr:'Liste générale de la classe',layoutClass:'class-list-doc',landscape:false,studentCount:data.students?.length||0,pageMargin:'3mm'})
 }
 
-function professorReportSwitcher(active='own'){
- const descriptions={
-  own:tr('لوائح وكشوف المواد التي تدرسها.','Listes et bulletins de vos matières.'),
-  individual:tr('النتائج الكاملة لقسم تديره وحدك.','Résultats complets d’une classe que vous gérez seul.'),
-  collective:tr('النتائج الكاملة للأقسام المشتركة.','Résultats complets des classes partagées.')
- };
- return `<div class="prof-report-switcher prof-report-switcher-premium">${Object.entries(descriptions).map(([mode,description])=>`
+function reportClasses(mode,classes=displayClasses()){
+ return classes.filter(cls=>mode==='own'?assignmentsForClass(cls.id).length>0:classManagementMode(cls)===mode);
+}
+function professorReportSwitcher(active,availability){
+ const modes=[
+  ['own','books',tr('لوائح وكشوف موادي.','Listes et bulletins de mes matières.')],
+  ['individual','grades',tr('نتائج قسم أديره وحدي.','Résultats d’une classe que je gère seul.')],
+  ['collective','students',tr('نتائج أقسام مشتركة.','Résultats des classes partagées.')]
+ ];
+ return `<div class="report-mode-cards">${modes.map(([mode,icon,description])=>`
   <button type="button" class="${active===mode?'on':''}" aria-pressed="${active===mode}" data-report-section="${mode}">
-   <b>${mode==='collective'?tr('النتائج الجماعية','Résultats collectifs'):modeLabel(mode)}</b><small>${description}</small>
+   <span class="report-mode-icon">${professorMoreIcon(icon)}</span>
+   <span class="report-mode-copy"><b>${mode==='collective'?tr('النتائج الجماعية','Résultats collectifs'):modeLabel(mode)}</b>
+    <small>${description}</small></span>
+   <span class="report-mode-mark">${active===mode?professorMoreIcon('complete'):''}
+    ${availability[mode]?'':`<small>${tr('غير متاح','Indisponible')}</small>`}</span>
   </button>`).join('')}</div>`;
 }
 
@@ -1483,8 +1516,9 @@ function showReportBulletins(data){
 
 async function renderResults(classId='',period=1,mode='collective'){
  period=[1,2,3,4].includes(Number(period))?Number(period):1;
- const term=Math.min(period,3),classes=displayClasses().filter(cls=>
-  mode==='own'?assignmentsForClass(cls.id).length>0:classManagementMode(cls)===mode);
+ const term=Math.min(period,3),allClasses=displayClasses();
+ const eligible=Object.fromEntries(['own','individual','collective'].map(type=>[type,reportClasses(type,allClasses)]));
+ const classes=eligible[mode];
  if(!classes.some(cls=>cls.id===classId))classId=classes[0]?.id||'';
  currentView='results:'+mode+':'+classId+':'+period;
  const el=root(),own=mode==='own';
@@ -1493,7 +1527,7 @@ async function renderResults(classId='',period=1,mode='collective'){
  el.innerHTML=`<div class="professor-shell compact-reports compact-classes">${topbar()}
   <section class="report-mode-panel">
    <h1>${tr('التقارير','Rapports')}</h1>
-   ${professorReportSwitcher(mode)}
+   ${professorReportSwitcher(mode,Object.fromEntries(Object.entries(eligible).map(([type,list])=>[type,list.length>0])))}
    ${classId?`<label class="report-mode-class">${tr('القسم','Classe')}<select id="pv2ResultsClass">${options}</select></label>
     <div class="report-mode-periods">${periodLabels.map((label,i)=>`<button type="button" class="${period===i+1?'on':''}" aria-pressed="${period===i+1}" data-results-term="${i+1}">${label}</button>`).join('')}</div>
     <div id="pv2ResultsBody" role="status">${tr('جاري تحميل النتائج…','Chargement des résultats…')}</div>`:
@@ -1505,7 +1539,7 @@ async function renderResults(classId='',period=1,mode='collective'){
  q('#pv2ResultsClass',el).onchange=e=>void renderResults(e.target.value,period,mode);
  qa('[data-results-term]',el).forEach(button=>button.onclick=()=>void renderResults(classId,Number(button.dataset.resultsTerm),mode));
  const body=q('#pv2ResultsBody',el);
- const ownList=()=>{body.innerHTML=`<button type="button" data-open-own-class-report="${esc(classId)}">${tr('لائحة نتائج موادي','Liste de mes matières')}</button>`;
+ const ownList=()=>{body.innerHTML=`<button type="button" class="primary" data-open-own-class-report="${esc(classId)}">${tr('لائحة نتائج موادي','Liste de mes matières')}</button>`;
   q('[data-open-own-class-report]',body).onclick=()=>void openMySubjectsList(classId,term,period===4)};
  if(own)ownList();
  try{
@@ -1519,7 +1553,8 @@ async function renderResults(classId='',period=1,mode='collective'){
    <button type="button" id="pv2ReportStats">${tr('إحصائيات النتائج','Statistiques des résultats')}</button>
    <p>${tr('المعدل','Moyenne')} <b dir="ltr">${resultText(data.classAverage)}</b> · ${data.completeStudents}/${data.totalStudents} ${tr('نتائج مكتملة','résultats complets')}</p>
   </div>`;
-  body.insertAdjacentHTML('afterbegin',`<button type="button" id="pv2ReportBulletins">${own?tr('كشف درجات موادي','Bulletins de mes matières'):tr('كشوف درجات التلاميذ','Bulletins des élèves')}</button>`);
+  const listButton=q(own?'[data-open-own-class-report]':'#pv2PrintClass',body);
+  listButton.insertAdjacentHTML('afterend',`<button type="button" class="report-bulletins-outline" id="pv2ReportBulletins">${own?tr('كشف درجات موادي','Bulletins de mes matières'):tr('كشوف درجات التلاميذ','Bulletins des élèves')}</button>`);
   q('#pv2ReportBulletins',body).onclick=()=>showReportBulletins(data);
   if(!own){
    q('#pv2PrintClass',body).onclick=()=>printClassList(data);

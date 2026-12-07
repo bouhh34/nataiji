@@ -166,15 +166,15 @@ try{
  await frenchTests.first().fill('15');
  await page.locator('[data-exam]').fill('15');
  await page.locator('#pv2SaveGrades').click();
- await page.waitForFunction(()=>document.querySelector('#pv2SaveState')?.textContent?.includes('✓'),null,{timeout:8000});
+ await page.waitForFunction(()=>document.querySelector('#profSyncStatus')?.dataset.state==='saved'&&!document.querySelector('#pv2SaveGrades')?.disabled,null,{timeout:8000});
  await page.locator('[data-prof-term="2"]').click();
  frenchTests=page.locator('[data-test-index]');await frenchTests.first().fill('15');
  await page.locator('[data-exam]').fill('15');await page.locator('#pv2SaveGrades').click();
- await page.waitForFunction(()=>document.querySelector('#pv2SaveState')?.textContent?.includes('✓'),null,{timeout:8000});
+ await page.waitForFunction(()=>document.querySelector('#profSyncStatus')?.dataset.state==='saved'&&!document.querySelector('#pv2SaveGrades')?.disabled,null,{timeout:8000});
  await page.locator('[data-prof-term="3"]').click();
  frenchTests=page.locator('[data-test-index]');await frenchTests.first().fill('15');
  await page.locator('[data-exam]').fill('15');await page.locator('#pv2SaveGrades').click();
- await page.waitForFunction(()=>document.querySelector('#pv2SaveState')?.textContent?.includes('✓'),null,{timeout:8000});
+ await page.waitForFunction(()=>document.querySelector('#profSyncStatus')?.dataset.state==='saved'&&!document.querySelector('#pv2SaveGrades')?.disabled,null,{timeout:8000});
  check('second own subject keeps independent trimester marks',(await page.locator('[data-avg]').first().innerText()).trim()==='15.00/20');
  check('annual subject average appears only in trimester 3',(await page.locator('[data-annual]').first().innerText()).trim()==='15.00/20');
  check('trimester 3 individual list includes annual subject column',await page.locator('#pv2OwnSubjectList').count()===1);
@@ -213,6 +213,9 @@ try{
  check('individual reports run before sharing',individual.ok===true&&individual.sharedClassId===''&&individual.subjects.length===11);
  const unsharedCollective=await page.evaluate(async()=>{const p=await fetch('/api/professor/profile');const j=await p.json();const id=j.profile.classes[0].id;const r=await fetch('/api/professor/classes/'+encodeURIComponent(id)+'/results?term=1');return{status:r.status,body:await r.json()}});
  check('individual professor cannot open collective student bulletins before sharing',unsharedCollective.status===409&&unsharedCollective.body?.error==='collective_mode_required',JSON.stringify(unsharedCollective));
+ await page.locator('[data-report-section="collective"]').click();
+ check('unavailable collective mode explains why without offering ineligible classes',await page.locator('[data-report-section="collective"] .report-mode-mark small').isVisible()&&await page.locator('#pv2ResultsClass').count()===0);
+
  await page.locator('[data-prof-nav="more"]').click();
  await page.locator('#profMoreClasses').click();
  await page.locator('#pv2ShareClass').click();
@@ -240,7 +243,7 @@ try{
  await page.waitForTimeout(1000);
  await page.locator('[data-exam]').fill('13');
  await page.locator('#pv2SaveGrades').click();
- await page.waitForFunction(()=>document.querySelector('#pv2SaveState')?.textContent?.includes('✓'),null,{timeout:8000});
+ await page.waitForFunction(()=>document.querySelector('#profSyncStatus')?.dataset.state==='saved'&&!document.querySelector('#pv2SaveGrades')?.disabled,null,{timeout:8000});
  await page.unroute('**/api/professor/assignments/*/grades');
  check('autosave response cannot erase newer professor grade edits',(await page.locator('[data-avg]').first().innerText()).trim()==='11.50/20');
  await page.waitForFunction(async()=>{const r=await fetch('/api/professor/profile');const j=await r.json(),a=j.profile.assignments.find(x=>x.subjectKey==='math'||String(x.subject||'').includes('رياض')),sid=j.profile.classes.find(x=>x.id===a.classId)?.students?.[0]?.id,rec=j.profile.marks?.[a.id]?.[sid]?.terms?.['1'];return JSON.stringify(rec?.tests)===JSON.stringify(['10'])&&rec?.exam==='13'},null,{timeout:8000});
@@ -250,13 +253,13 @@ try{
  await page.locator('[data-prof-term="2"].on').waitFor({state:'visible',timeout:8000});
  gradeTests=page.locator('[data-test-index]');await gradeTests.first().fill('14');
  await page.locator('[data-exam]').fill('17');await page.locator('#pv2SaveGrades').click();
- await page.waitForFunction(()=>document.querySelector('#pv2SaveState')?.textContent?.includes('✓'),null,{timeout:8000});
+ await page.waitForFunction(()=>document.querySelector('#profSyncStatus')?.dataset.state==='saved'&&!document.querySelector('#pv2SaveGrades')?.disabled,null,{timeout:8000});
  check('math trimester 2 is independent from trimester 1',(await page.locator('[data-avg]').first().innerText()).trim()==='15.50/20');
  await page.locator('[data-prof-term="3"]').click();
  await page.locator('[data-prof-term="3"].on').waitFor({state:'visible',timeout:8000});
  gradeTests=page.locator('[data-test-index]');await gradeTests.first().fill('16');
  await page.locator('[data-exam]').fill('19');await page.locator('#pv2SaveGrades').click();
- await page.waitForFunction(()=>document.querySelector('#pv2SaveState')?.textContent?.includes('✓'),null,{timeout:8000});
+ await page.waitForFunction(()=>document.querySelector('#profSyncStatus')?.dataset.state==='saved'&&!document.querySelector('#pv2SaveGrades')?.disabled,null,{timeout:8000});
  check('math trimester 3 uses its own test and final exam',(await page.locator('[data-avg]').first().innerText()).trim()==='17.50/20');
  check('math annual subject average weights trimesters 1, 2 and 3',(await page.locator('[data-annual]').first().innerText()).trim()===(95/6).toFixed(2)+'/20');
  await storeScreenshot('02-teacher-grades-ar');
@@ -280,9 +283,10 @@ try{
  const cardText=await page.locator('.prof-class-card').first().innerText();
  check('joined class card shows the name without collaboration details',cardText.includes('2AS-A')&&!/أستاذان|2\s+أساتذة|2\s+professeurs/.test(cardText),cardText);
  await page.locator('[data-class-options]').first().click();
- await page.locator('#profManageClassSettings').click();
- const settingsText=await page.locator('.professor-modal').innerText();
- check('second professor joins same class',settingsText.includes('2AS-A')&&/أستاذان|2\s+أساتذة|2\s+professeurs/.test(settingsText),settingsText);
+ check('shared member sees separate participants and leave actions with no mode change',await page.locator('#pv2ManageMembers').isVisible()&&await page.locator('#profLeaveClass').isVisible()&&await page.locator('#profManageClassSettings').count()===0);
+ await page.locator('#pv2ManageMembers').click();
+ await page.locator('.prof-member-row').nth(1).waitFor();
+ check('second professor joins same class and participants view has no leave action',await page.locator('.prof-member-row').count()===2&&await page.locator('#profLeaveClass').count()===0);
  await page.locator('.professor-x').click();
 
  await page.locator('[data-prof-nav="students"]').click();
@@ -324,20 +328,20 @@ try{
  await page.locator('[data-exam]').fill('18');
  check('one test and exam compute trimester average',(await page.locator('[data-avg]').first().innerText()).trim()==='16.00/20');
  await page.locator('#pv2SaveGrades').click();
- await page.waitForFunction(()=>document.querySelector('#pv2SaveState')?.textContent?.includes('✓'),null,{timeout:8000});
+ await page.waitForFunction(()=>document.querySelector('#profSyncStatus')?.dataset.state==='saved'&&!document.querySelector('#pv2SaveGrades')?.disabled,null,{timeout:8000});
  await page.locator('[data-prof-term="2"]').click();
  physicsTests=page.locator('[data-test-index]');await physicsTests.first().fill('12');
  await page.locator('[data-exam]').fill('16');await page.locator('#pv2SaveGrades').click();
- await page.waitForFunction(()=>document.querySelector('#pv2SaveState')?.textContent?.includes('✓'),null,{timeout:8000});
+ await page.waitForFunction(()=>document.querySelector('#profSyncStatus')?.dataset.state==='saved'&&!document.querySelector('#pv2SaveGrades')?.disabled,null,{timeout:8000});
  check('second professor trimester 2 is independent',(await page.locator('[data-avg]').first().innerText()).trim()==='14.00/20');
  await page.locator('[data-prof-term="3"]').click();
  physicsTests=page.locator('[data-test-index]');await physicsTests.first().fill('13');
  await page.locator('[data-exam]').fill('17');await page.locator('#pv2SaveGrades').click();
- await page.waitForFunction(()=>document.querySelector('#pv2SaveState')?.textContent?.includes('✓'),null,{timeout:8000});
+ await page.waitForFunction(()=>document.querySelector('#profSyncStatus')?.dataset.state==='saved'&&!document.querySelector('#pv2SaveGrades')?.disabled,null,{timeout:8000});
  check('second professor trimester 3 is independent',(await page.locator('[data-avg]').first().innerText()).trim()==='15.00/20');
  check('second professor annual subject average weights trimesters 1, 2 and 3',(await page.locator('[data-annual]').first().innerText()).trim()===(89/6).toFixed(2)+'/20');
  await page.locator('[data-prof-nav="reports"]').click();
- await page.locator('.prof-report-switcher').waitFor({state:'visible',timeout:10000});
+ await page.locator('.report-mode-cards').waitFor({state:'visible',timeout:10000});
  check('reports automatically select the shared class mode when arriving from its grades',await page.locator('[data-report-section="collective"].on').count()===1);
  await page.locator('[data-report-section="own"]').click();
  check('reports opens with combined subject lists separated from collective results',await page.locator('[data-report-section="own"].on').count()===1&&await page.locator('[data-open-own-class-report]').count()>=1);
@@ -366,7 +370,7 @@ try{
  check('term 3 professor grades persist after reload',(await page.locator('[data-avg]').first().innerText()).trim()==='15.00/20');
 
  await page.locator('[data-prof-nav="reports"]').click();
- await page.locator('.prof-report-switcher').waitFor({state:'visible',timeout:10000});
+ await page.locator('.report-mode-cards').waitFor({state:'visible',timeout:10000});
  await page.locator('[data-report-section="collective"]').first().click();
  await page.locator('#pv2ResultsBody .prof-collective-roster').waitFor({state:'visible',timeout:10000});
  const resultsText=await page.locator('#pv2ResultsBody').innerText();
@@ -451,11 +455,13 @@ try{
  await page.locator('#pv2BackClasses').click();
  const compactCard=list.locator('.compact-class').filter({hasText:'2AS-Compact QA'});
  await compactCard.locator('[data-class-options]').click();
- check('card options select the right class in More',(await page.locator('#profManageClassSelect option:checked').innerText()).includes('2AS-Compact QA')&&await page.locator('[data-prof-nav="more"].on').count()===1);
+ check('card opens selected class details without a picker',(await page.locator('#profManageDetails').innerText()).includes('2AS-Compact QA')&&(await page.locator('#profManageMode').innerText()).includes('0 élève')&&await page.locator('#profManageClassSelect').count()===0);
+ check('private class offers share and change mode only',await page.locator('#pv2ShareClass').isVisible()&&await page.locator('#profManageClassSettings').isVisible()&&await page.locator('#pv2ManageMembers,#profLeaveClass').count()===0);
  await page.locator('#profManageClassSettings').click();
  await page.locator('#pv2RenameClass').fill('2AS-Renamed QA');
  await page.locator('#pv2SaveClassName').click();
  await page.locator('.professor-modal').waitFor({state:'detached'});
+ await page.locator('[data-prof-nav="more"]').click();
  await page.locator('#profMoreClasses').click();
  check('private class settings save a new name from More',(await page.locator('#profManageClassSelect').innerText()).includes('2AS-Renamed QA'));
  await page.locator('.professor-x').click();
@@ -471,6 +477,37 @@ try{
   return result.json();
  },newClassId);
  check('bulk registration is idempotent',repeatedBulk.ok===true&&repeatedBulk.added===0);
+ check('grade class picker labels individual and collective classes',await page.locator('#pv2GradeClassSelect option:checked').innerText().then(text=>text.includes('Toutes les matières'))&&await page.locator('#pv2GradeClassSelect option').allTextContents().then(labels=>labels.some(label=>label.includes('Classe collective'))));
+ const seededNumbers=await page.evaluate(async id=>{
+  const data=await (await fetch('/api/professor/profile')).json(),cls=data.profile.classes.find(item=>item.id===id);
+  cls.students=[{id:'call-a',name:'A',callNumber:2},{id:'call-b',name:'B',callNumber:2},{id:'call-c',name:'C'}];
+  const result=await fetch('/api/professor/profile',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({profile:data.profile})});
+  return result.ok;
+ },newClassId);
+ check('duplicate-call fixture was stored',seededNumbers===true);
+ await page.reload();
+ await page.locator('[data-prof-nav="grades"]').click();
+ await page.locator('#pv2GradeClassSelect').selectOption(newClassId);
+ await page.locator('.prof-grade-table-call').first().waitFor();
+ check('grade display flags real duplicates and leaves missing call numbers blank',(await page.locator('.prof-grade-table-call').allTextContents()).join(',')==='2,2,—'&&await page.locator('.compact-roster-lock').isVisible());
+ await page.locator('[data-prof-nav="reports"]').click();
+ await page.locator('#pv2PrintClass').waitFor();
+ for(const width of [320,390]){
+  await page.setViewportSize({width,height:844});
+  const cards=await page.locator('.report-mode-cards>button').evaluateAll(buttons=>buttons.map(button=>({height:button.offsetHeight,icon:!!button.querySelector('.report-mode-icon svg'),titleY:button.querySelector('b').getBoundingClientRect().top,descriptionY:button.querySelector('.report-mode-copy small').getBoundingClientRect().top})));
+  check('report mode cards have equal height with separate descriptions at '+width+'px',cards.length===3&&cards.every(card=>card.height===cards[0].height&&card.icon&&card.descriptionY>card.titleY));
+ }
+ check('individual reports only list individual classes',await page.locator('#pv2ResultsClass option').count()===1&&await page.locator('#pv2ResultsClass').inputValue()===newClassId);
+ check('active report has a checkmark and actions use primary and outline styles',await page.locator('[aria-pressed="true"][data-report-section] .report-mode-mark svg').count()===1&&await page.locator('#pv2PrintClass.primary').isVisible()&&await page.locator('#pv2ReportBulletins.report-bulletins-outline').isVisible());
+ await page.locator('[data-report-section="collective"]').click();
+ await page.locator('#pv2PrintClass').waitFor();
+ check('collective reports exclude individual classes',!(await page.locator('#pv2ResultsClass option').allTextContents()).some(label=>label.includes('2AS-Renamed QA')));
+ await page.locator('[data-report-section="own"]').click();
+ await page.locator('#pv2ReportBulletins').waitFor();
+ check('own reports keep the green list and outlined bulletin actions',await page.locator('[data-open-own-class-report].primary').isVisible()&&await page.locator('#pv2ReportBulletins.report-bulletins-outline').isVisible());
+ const persisted=await page.evaluate(async id=>(await (await fetch('/api/professor/profile')).json()).profile.classes.find(item=>item.id===id).students.map(st=>st.callNumber),newClassId);
+ check('checking call numbers does not write any changes',JSON.stringify(persisted)===JSON.stringify([2,2,null]));
+
  await page.locator('[data-prof-nav="more"]').click();
  await page.evaluate(async()=>{await navigator.serviceWorker.ready;navigator.serviceWorker.dispatchEvent(new Event('controllerchange'));navigator.serviceWorker.dispatchEvent(new Event('controllerchange'))});
  const update=page.locator('#nataijiUpdateNotice');

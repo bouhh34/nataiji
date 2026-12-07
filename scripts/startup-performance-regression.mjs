@@ -12,7 +12,7 @@ test('all application entrypoint scripts download without blocking the HTML pars
  assert.ok(scripts.length>=35);
  assert.ok(scripts.every(attributes=>/\bdefer\b/.test(attributes)));
  const names=scripts.map(attributes=>attributes.match(/src="([^"]+)"/)?.[1]);
- for(const [first,second] of [['/app.js?v=54','/auth-access-v2.js?v=56'],['/grade-journal.js?v=1','/professor-v2.js?v=96'],['/auth-access-v2.js?v=56','/luxury-ui-v1.js?v=6']]){
+ for(const [first,second] of [['/app.js?v=54','/auth-access-v2.js?v=56'],['/grade-journal.js?v=1','/professor-v2.js?v=97'],['/auth-access-v2.js?v=56','/luxury-ui-v1.js?v=6']]){
   assert.ok(names.indexOf(first)>=0&&names.indexOf(second)>names.indexOf(first),first+' should precede '+second);
  }
  const cacheAssets=JSON.parse(sw.match(/const ASSETS = ([\s\S]*?);/)[1]);
@@ -113,6 +113,6 @@ test('professor add-student action sits alongside import on mobile and remains p
  assert.match(professor,/canManageRoster\?\x60<div class="compact-roster-actions"/);
  assert.match(professor,/id="pv2AddStudent"[\s\S]*?id="pv2ImportStudents"/);
  assert.match(professor,/if\(canManageRoster\)\{\s*q\('#pv2AddStudent',el\)\.onclick=/);
- assert.match(html,/professor-v2\.css\?v=54/);
- assert.match(sw,/professor-v2\.css\?v=54/);
+ assert.match(html,/professor-v2\.css\?v=55/);
+ assert.match(sw,/professor-v2\.css\?v=55/);
 });

@@ -7681,8 +7681,11 @@ html.nataiji-professor-mode body{background:#f4f7f6;min-height:100vh;overflow-x:
 .nataiji-professor-mode .compact-class-open b {text-align:start;font-size:16px;overflow-wrap:anywhere}
 .nataiji-professor-mode .compact-class-open span {font-size:12px;color:#435e55}
 .nataiji-professor-mode .compact-class-options {width:44px;flex:none;padding:0;border:0;background:transparent;font-size:23px}
-.nataiji-professor-mode :is(.compact-classes,.compact-roster) .prof-sync-status:not([data-state=error]) {display:inline-flex;flex-direction:row;align-items:center;min-height:0;margin:4px 0;padding:2px 8px;gap:6px;border-radius:12px}
-.nataiji-professor-mode :is(.compact-classes,.compact-roster) .prof-sync-status button {min-height:32px;padding:2px 8px}
+html.nataiji-professor-mode #profSyncStatus {display:flex;flex-wrap:wrap;flex-direction:row;align-items:center;width:fit-content;max-width:100%;min-height:0;margin:4px 0;padding:2px 8px;gap:6px;border-radius:12px}
+html.nataiji-professor-mode #profSyncStatus>div:has(button:not([hidden])) {display:flex;gap:4px}
+html.nataiji-professor-mode #profSyncStatus>div:not(:has(button:not([hidden]))) {display:none}
+html.nataiji-professor-mode #profSyncStatus button {min-height:32px;padding:2px 8px}
+.nataiji-professor-mode #pv2GradeFeedback:empty {display:none}
 .nataiji-professor-mode .prof-assignment-modal [hidden],
 .nataiji-professor-mode #pv2ManageMembers[hidden] {display:none!important}
 .nataiji-professor-mode .compact-roster-head {display:flex;align-items:center;gap:9px;flex-wrap:wrap;margin:4px 0 8px}
@@ -7713,10 +7716,16 @@ html.nataiji-professor-mode body{background:#f4f7f6;min-height:100vh;overflow-x:
 .nataiji-professor-mode .compact-class-open small {color:#12674f;font-size:11px}
 .nataiji-professor-mode .report-mode-panel {display:grid;gap:10px;margin-block:4px 12px}
 .nataiji-professor-mode .report-mode-panel h1 {margin:0;font-size:24px}
-.nataiji-professor-mode .compact-reports .prof-report-switcher {display:grid!important;grid-template-columns:1fr!important;gap:6px!important;padding:0!important;background:none!important;box-shadow:none!important;border:0!important}
-.nataiji-professor-mode .compact-reports .prof-report-switcher button {display:grid!important;gap:2px!important;text-align:start!important;min-height:44px!important;padding:6px 10px!important}
-.nataiji-professor-mode .compact-reports .prof-report-switcher button::after {content:none!important}
-.nataiji-professor-mode .compact-reports .prof-report-switcher button small {font-size:11px!important;color:inherit!important}
+.nataiji-professor-mode .report-mode-cards {display:grid;grid-auto-rows:1fr;gap:6px}
+.nataiji-professor-mode .report-mode-cards>button {display:grid;grid-template-columns:32px minmax(0,1fr) auto;align-items:center;gap:8px;height:100%;min-height:58px;padding:6px 9px;border:1px solid #d3e2dc;border-radius:12px;background:#fff;color:#173d34;text-align:start}
+.nataiji-professor-mode .report-mode-cards>button.on {background:#e6f5ee;color:#075d45;border-color:#168468;box-shadow:inset 0 0 0 1px #168468}
+.nataiji-professor-mode .report-mode-icon {display:grid;place-items:center;width:32px;height:32px;background:#edf6f2;color:#08765b;border-radius:9px}
+.nataiji-professor-mode .report-mode-icon svg,.nataiji-professor-mode .report-mode-mark svg {width:18px;height:18px}
+.nataiji-professor-mode .report-mode-copy {display:grid;gap:2px;min-width:0}
+.nataiji-professor-mode .report-mode-copy b {font-size:14px;line-height:1.3}
+.nataiji-professor-mode .report-mode-copy small,.nataiji-professor-mode .report-mode-mark small {font-size:11px;line-height:1.35;color:#425e55}
+.nataiji-professor-mode .report-mode-mark {display:grid;justify-items:end;gap:2px;color:#08765b}
+.nataiji-professor-mode #pv2ResultsBody .report-bulletins-outline {border:1px solid #178269;color:#096449;background:#fff}
 .nataiji-professor-mode .report-mode-class {display:grid;gap:4px}
 .nataiji-professor-mode .report-mode-class select {min-height:44px;font:inherit;border:1px solid #d7e4df;border-radius:10px;padding-inline:8px;background:#fff}
 .nataiji-professor-mode .report-mode-periods {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px}
@@ -7728,3 +7737,19 @@ html.nataiji-professor-mode body{background:#f4f7f6;min-height:100vh;overflow-x:
 .nataiji-professor-mode :is(.report-mode-statistics>div,.report-mode-completion>li) {display:flex;justify-content:space-between;gap:12px;padding:6px 0;border-bottom:1px solid #edf2ef}
 .nataiji-professor-mode .report-mode-statistics dd {margin:0}
 .nataiji-professor-mode .report-mode-completion {list-style:none;margin:0;padding:0}
+
+.nataiji-professor-mode .prof-students-reference .compact-class {padding:6px 8px!important}
+.nataiji-professor-mode .compact-class-summary {display:flex;align-items:baseline;flex-wrap:wrap;gap:3px 8px;margin:0 1px 4px}
+.nataiji-professor-mode .compact-class-summary b {font-size:15px}
+.nataiji-professor-mode .compact-class-summary span {font-size:11px;color:#435e55}
+.nataiji-professor-mode .compact-class-row {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+.nataiji-professor-mode .compact-class-row>button {display:flex;align-items:center;justify-content:center;gap:4px;width:100%;min-width:0;min-height:42px;padding:4px 5px;font-size:12px;line-height:1.25;border:1px solid #cee3d8;border-radius:9px;box-shadow:none}
+.nataiji-professor-mode .compact-class-row>.compact-class-open {color:#08654d;background:#e8f6ef}
+.nataiji-professor-mode .compact-class-row>.compact-class-options {color:#183e33;background:#fff}
+.nataiji-professor-mode :is(.compact-class-row,.class-management-actions)>button svg {width:17px;height:17px;flex:none}
+.class-management-details {display:grid;gap:2px;padding:5px 0}
+.class-management-details small {color:#435e55}
+.class-management-actions {display:grid;gap:6px}
+.class-management-actions>button {display:flex;align-items:center;gap:8px;min-height:42px;text-align:start}
+.class-management-actions>#profLeaveClass {color:#9a2929;border-color:#e3c3c3}
+.class-management-actions>small {font-size:12px;color:#435e55}
