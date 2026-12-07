@@ -7674,7 +7674,7 @@ html.nataiji-professor-mode body{background:#f4f7f6;min-height:100vh;overflow-x:
 .nataiji-professor-mode .compact-classes-head>div {display:flex;flex-wrap:wrap;gap:8px}
 .nataiji-professor-mode .compact-classes-head button {min-height:44px}
 .nataiji-professor-mode .compact-classes-grid {display:grid;gap:8px;grid-template-columns:repeat(auto-fit,minmax(min(100%,270px),1fr))}
-.nataiji-professor-mode .prof-students-reference .compact-class {display:block;padding:4px 8px!important;min-height:0!important;border-radius:14px}
+.nataiji-professor-mode .prof-students-reference .compact-class {display:block!important;overflow:visible!important;padding:4px 8px!important;min-height:0!important;border-radius:14px}
 .nataiji-professor-mode .compact-class-row {display:flex;align-items:flex-start;gap:4px}
 .nataiji-professor-mode .compact-class-open {display:grid;gap:2px;flex:1;min-width:0;min-height:52px;text-align:start;border:0;background:transparent;box-shadow:none;padding:5px 8px}
 .nataiji-professor-mode .compact-class-open b {font-size:16px;overflow-wrap:anywhere}

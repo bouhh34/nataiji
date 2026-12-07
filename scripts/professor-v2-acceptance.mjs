@@ -370,6 +370,40 @@ try{
  await page.locator('#profUtilityToggle').click();
  check('language switch clearly offers Arabic from French mode',(await page.locator('#profLang').innerText()).trim()==='العربية');
 
+ await page.locator('[data-prof-nav="students"]').click();
+ const list=page.locator('.compact-classes');
+ await list.waitFor();
+ check('French roster landing page has two primary actions and no placement outside More',await list.locator('.compact-classes-head button').count()===2&&!(await page.locator('#directorStaffJoin').isVisible())&&(await list.locator('h1').innerText())==='Élèves');
+ for(const width of [320,360,390,430]){
+  await page.setViewportSize({width,height:844});
+  const inViewport=await list.locator('.compact-class').first().evaluate(el=>{
+   const rect=el.getBoundingClientRect();return rect.left>=0&&rect.right<=window.innerWidth&&rect.height<=90;
+  });
+  check('compact class card fits '+width+'px viewport',inViewport);
+ }
+ await page.locator('#profClassAdd').click();
+ check('class can be created without a subject',!(await page.locator('#pv2SubjectLabel').isVisible()));
+ check('update guard protects open editor',await page.evaluate(()=>window.nataijiCanReloadApp?.()===false));
+ await page.locator('#pv2NewClass').fill('2AS-Compact QA');
+ await page.locator('#pv2Level').selectOption('2AS');
+ await page.locator('#pv2SaveAssignment').click();
+ await page.locator('#pv2AddStudent').waitFor();
+ check('new empty class opens directly to roster with student import',await page.locator('#pv2ImportStudents').isVisible());
+ await page.locator('#pv2BackClasses').click();
+ const compactCard=list.locator('.compact-class').filter({hasText:'2AS-Compact QA'});
+ await compactCard.locator('summary').click();
+ await compactCard.locator('[data-class-subjects]').click();
+ await page.locator('#pv2ManageAddSubject').waitFor();
+ await page.locator('.professor-x').click();
+ await page.locator('[data-prof-nav="more"]').click();
+ check('institution linking is accessible in More',await page.locator('#profMoreInstitution').isVisible());
+ await page.evaluate(async()=>{await navigator.serviceWorker.ready;navigator.serviceWorker.dispatchEvent(new Event('controllerchange'));navigator.serviceWorker.dispatchEvent(new Event('controllerchange'))});
+ const update=page.locator('#nataijiUpdateNotice');
+ check('update prompt is written only in French',await update.getAttribute('lang')==='fr'&&!/[\u0600-\u06ff]/u.test(await update.innerText()));
+ await page.locator('#profMoreLang').click();
+ check('an existing update prompt follows the app language and direction',await update.getAttribute('dir')==='rtl'&&(await update.innerText()).includes('تحديث متاح')&&!(await update.innerText()).includes('Actualiser'));
+ await update.getByRole('button',{name:'لاحقًا'}).click();
+
  if(failures.length)throw new Error(failures.join('\n'));
  console.log('Professor v2 acceptance passed');
 }finally{

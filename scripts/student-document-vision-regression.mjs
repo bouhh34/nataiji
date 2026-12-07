@@ -60,3 +60,29 @@ test('structured OCR rejects malformed guardian fields rather than guessing',asy
 });
 
 test('discovers a third Gemini model after 503 and 404 without calling OpenAI',async()=>{const calls=[];const names=[{text:'Mariem Sidi',uncertain:false}];const result=await recognizeStudentDocument(image,{env:{...env,OPENAI_API_KEY:'unused'},fetchImpl:async url=>{calls.push(url);if(calls.length===1)return {ok:false,status:503};if(calls.length===2)return {ok:false,status:404,json:async()=>({error:{status:'NOT_FOUND'}})};if(calls.length===3)return {ok:true,json:async()=>({models:[{name:'models/gemini-3-flash',supportedGenerationMethods:['generateContent']}]})};assert.match(url,/gemini-3-flash:generateContent$/);return reply(names)}});assert.deepEqual(result.names,names);assert.equal(calls.length,4);assert.ok(calls.every(url=>url.includes('googleapis.com')))});
+
+test('tries another listed model when the first discovered model is overloaded',async()=>{
+ const calls=[];
+ const names=[{text:'أسماء أحمد',uncertain:false},{text:'Aïcha Salem',uncertain:false}];
+ const available=['gemini-flash-latest','gemini-3-flash','gemini-3-flash-lite'];
+ const result=await recognizeStudentDocument(image,{env,fetchImpl:async url=>{
+  calls.push(url);
+  if(url.includes('?pageSize='))return {ok:true,json:async()=>({models:available.map(name=>({name:'models/'+name,supportedGenerationMethods:['generateContent']}))})};
+  if(url.endsWith('/gemini-3.1-flash-lite:generateContent'))throw new DOMException('timeout','TimeoutError');
+  if(url.endsWith('/gemini-2.5-flash:generateContent'))return {ok:false,status:404};
+  if(url.endsWith('/gemini-3-flash:generateContent'))return {ok:false,status:503};
+  assert.match(url,/gemini-3-flash-lite:generateContent$/);
+  return reply(names);
+ }});
+ assert.deepEqual(result.names,names);
+ assert.equal(calls.length,5);
+ assert.ok(calls.every(url=>url.startsWith('https://generativelanguage.googleapis.com/')));
+});
+
+test('discovery failure preserves the last Gemini error',async()=>{
+ await assert.rejects(recognizeStudentDocument(image,{env,fetchImpl:async url=>{
+  if(url.includes('?pageSize='))throw new Error('discovery unavailable');
+  return {ok:false,status:503};
+ }}),/vision_busy/);
+ assert.equal(visionConfigured({OPENAI_API_KEY:'unused'}),false);
+});

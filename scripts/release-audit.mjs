@@ -67,8 +67,8 @@ const studentImportModalCss=read('public/student-import-modal-v1.css');
 assert('teacher import modal visual layer is cached in Android and loaded on web',
   /student-import-modal-v1\.css\?v=5/.test(index) &&
   /student-import-modal-v1\.css\?v=5/.test(sw) &&
-  /student-import\.js\?v=15/.test(index) &&
-  /student-import\.js\?v=15/.test(sw));
+  /student-import\.js\?v=16/.test(index) &&
+  /student-import\.js\?v=16/.test(sw));
 assert('student import modal preserves original parser, OCR and class save action',
   /window\.nataijiStudentImport=\{parse,open/.test(studentImportModalJs) &&
   /await onSave\(rows\)/.test(studentImportModalJs) &&
