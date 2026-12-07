@@ -3,6 +3,8 @@ name: Data loss guardrails
 on:
   pull_request:
     paths:
+      - 'public/professor-v2.js'
+      - 'public/app-power-v1.js'
       - 'src/**'
       - 'scripts/data-loss-guardrails.mjs'
       - 'scripts/account-deletion-acceptance.mjs'

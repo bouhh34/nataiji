@@ -3,6 +3,9 @@ name: Local recovery acceptance
 on:
   pull_request:
     paths:
+      - 'public/professor-v2.js'
+      - 'public/app-power-v1.js'
+      - 'public/sw.js'
       - 'src/**'
       - 'public/app.js'
       - 'scripts/local-recovery-acceptance.mjs'

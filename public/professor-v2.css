@@ -7667,3 +7667,24 @@ html.nataiji-professor-mode body{background:#f4f7f6;min-height:100vh;overflow-x:
 .nataiji-professor-mode .prof-grade-reference .prof-grade-absence-tip{margin:5px 0;padding:4px 7px;gap:5px}
 .nataiji-professor-mode .prof-grade-reference .prof-grade-absence-tip p{font-size:10px!important;line-height:1.35}
 }
+
+/* Compact roster entry point */
+.nataiji-professor-mode .compact-classes-head {display:grid;gap:8px;margin-block:8px 12px}
+.nataiji-professor-mode .compact-classes-head h1 {font-size:clamp(20px,5vw,27px);margin:0}
+.nataiji-professor-mode .compact-classes-head>div {display:flex;flex-wrap:wrap;gap:8px}
+.nataiji-professor-mode .compact-classes-head button {min-height:44px}
+.nataiji-professor-mode .compact-classes-grid {display:grid;gap:8px;grid-template-columns:repeat(auto-fit,minmax(min(100%,270px),1fr))}
+.nataiji-professor-mode .prof-students-reference .compact-class {display:block!important;overflow:visible!important;padding:4px 8px!important;min-height:0!important;border-radius:14px}
+.nataiji-professor-mode .compact-class-row {display:flex;align-items:flex-start;gap:4px}
+.nataiji-professor-mode .compact-class-open {display:grid;gap:2px;flex:1;min-width:0;min-height:52px;text-align:start;border:0;background:transparent;box-shadow:none;padding:5px 8px}
+.nataiji-professor-mode .compact-class-open b {font-size:16px;overflow-wrap:anywhere}
+.nataiji-professor-mode .compact-class-open span {font-size:12px;color:#435e55}
+.nataiji-professor-mode .compact-class-menu {position:relative;flex:none}
+.nataiji-professor-mode .compact-class-menu summary {display:grid;place-items:center;min-width:44px;min-height:44px;font-size:23px;cursor:pointer;list-style:none;border-radius:10px}
+.nataiji-professor-mode .compact-class-menu summary::-webkit-details-marker {display:none}
+.nataiji-professor-mode .compact-class-menu>div {position:absolute;z-index:5;inset-inline-end:0;min-width:185px;padding:4px;background:#fff;border:1px solid #c9e5db;border-radius:10px;box-shadow:0 4px 16px #164c3629}
+.nataiji-professor-mode .compact-class-menu button {display:block;width:100%;min-height:44px;text-align:start;border:0;background:transparent;box-shadow:none}
+.nataiji-professor-mode .compact-class-menu summary:focus-visible {outline:2px solid #087866;outline-offset:-2px}
+.nataiji-professor-mode .compact-classes .prof-sync-status:not([data-state=error]) {display:inline-flex;flex-direction:row;align-items:center;min-height:0;margin:4px 0;padding:2px 8px;gap:6px;border-radius:12px}
+.nataiji-professor-mode .compact-classes .prof-sync-status button {min-height:32px;padding:2px 8px}
+.nataiji-professor-mode .prof-assignment-modal [hidden] {display:none!important}

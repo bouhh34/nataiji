@@ -52,3 +52,10 @@
 .grade-conflict-actions{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:16px}
 .grade-conflict-actions button{min-height:44px}
 @media(max-width:420px){.grade-conflict-actions{grid-template-columns:1fr}}
+
+
+#directorStaffJoin[hidden]{display:none!important}
+#nataijiUpdateNotice{position:fixed;inset-inline:12px;bottom:calc(78px + env(safe-area-inset-bottom,0px));z-index:30000;max-width:360px;margin-inline:auto;padding:12px;color:#174136;background:#fff;border:1px solid #a6cbbf;border-radius:14px;box-shadow:0 4px 20px #17413629}
+#nataijiUpdateNotice p{margin:0 0 8px;font-size:14px}
+#nataijiUpdateNotice>div{display:flex;flex-wrap:wrap;gap:8px}
+#nataijiUpdateNotice button{min-height:40px}

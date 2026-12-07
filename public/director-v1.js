@@ -446,13 +446,29 @@ async function editStaffAttendance(existing=null,selectedDate=null){
   catch(error){message(error.status===409?t('حُفظ أو عُدّل سجل هذا اليوم من جلسة أخرى. احتفظ بتعديلاتك ثم أعد فتح سجل اليوم.','Ce registre a été enregistré ou modifié ailleurs. Conservez vos changements puis rouvrez le registre.'):err(error),true);controls.forEach(c=>c.disabled=false)}finally{busy=false}
  };
 }
+async function joinInstitution(){
+ const code=prompt(t('أدخل رمز المؤسسة الذي وصلك من المدير','Saisissez le code reçu du directeur'));
+ if(!code?.trim())return;
+ try{
+  await apiPost('/api/director/invitations/accept',{code:code.trim()});
+  alert(t('تم ربط حسابك بالمؤسسة. بقيت نتائجك مستقلة.','Votre compte est associé. Vos résultats restent indépendants.'));
+ }catch(e){alert(err(e))}
+}
 function staffLink(user){
- if(!['teacher','professor'].includes(user?.profileType)||$('#directorStaffJoin'))return;
- const b=document.createElement('button');b.id='directorStaffJoin';b.type='button';b.textContent=t('ربط بمؤسسة','Rejoindre une école');document.body.appendChild(b);
- b.onclick=async()=>{const code=prompt(t('أدخل رمز المؤسسة الذي وصلك من المدير','Saisissez le code reçu du directeur'));if(!code)return;try{await apiPost('/api/director/invitations/accept',{code:code.trim()});alert(t('تم ربط حسابك بالمؤسسة. بقيت نتائجك مستقلة.','Votre compte est associé. Vos résultats restent indépendants.'))}catch(e){alert(err(e))}};
+ const button=$('#directorStaffJoin');
+ if(!button)return;
+ button.hidden=user?.profileType!=='teacher';
+ button.onclick=joinInstitution;
+ const title=button.querySelector('b');
+ const translate=()=>{title.textContent=t('ربط بمؤسسة','Rejoindre un établissement')};
+ translate();
+ if(!button.dataset.langBound){
+  button.dataset.langBound='1';
+  new MutationObserver(translate).observe(document.documentElement,{attributes:true,attributeFilter:['lang']});
+ }
 }
 window.NataijiDirector={
  activate(next){if(next?.profileType==='director'&&next?.role==='admin'){user=next;void dashboard();return true}hide();return false},
- staffLink
+ staffLink,joinInstitution
 };
 })();

@@ -241,7 +241,12 @@ function updateSyncStatus(){
  count?tr('محفوظ على الجهاز · '+count+' نتيجة بانتظار المزامنة','Enregistré sur cet appareil · '+count+' note(s) à synchroniser'):
  (navigator.onLine===false||window.__nataijiOfflineActive)?tr('الاتصال منقطع · يمكنك إدخال الدرجات هنا','Hors connexion · vous pouvez saisir les notes ici'):
  tr('✓ جميع التغييرات محفوظة على الخادم','✓ Toutes les modifications sont enregistrées sur le serveur');
- const banner=q('#profSyncStatus');if(banner){banner.dataset.state=syncError||unavailable?'error':count||navigator.onLine===false?'pending':'saved';q('[data-sync-text]',banner).textContent=text;q('#profSyncRetry',banner).hidden=!count;q('#profSyncReview',banner).hidden=!syncError;q('#profSyncRetry',banner).disabled=!!gradeSaveInFlight}
+ const banner=q('#profSyncStatus');if(banner){
+  const offline=navigator.onLine===false||window.__nataijiOfflineActive;
+  banner.dataset.state=syncError||unavailable?'error':count||offline?'pending':'saved';
+  const compact=banner.closest('.compact-classes')&&banner.dataset.state!=='error';
+  q('[data-sync-text]',banner).textContent=compact?(count?tr(count+' بانتظار المزامنة',count+' à synchroniser'):offline?tr('دون اتصال','Hors connexion'):tr('✓ محفوظ','✓ Enregistré')):text;
+  banner.title=text;q('#profSyncRetry',banner).hidden=!count;q('#profSyncReview',banner).hidden=!syncError;q('#profSyncRetry',banner).disabled=!!gradeSaveInFlight}
  gradeStatus(text)
 }
 function currentGradeSaveContext(){const m=String(currentView||'').match(/^grade:([^:]+):([123])$/);return m?{assignmentId:m[1],term:Number(m[2])}:null}
@@ -479,40 +484,65 @@ function renderGrades(classId='',term=1){
 
 function renderClasses(){
  currentView='students';const el=root();
- const cards=displayClasses().map(c=>{
-  const l=linkFor(c.id),subs=assignmentsForClass(c.id),studentCount=(c.students||[]).length,teacherCount=l?.memberCount||1;
-  const subjectTags=subs.map(a=>`<span class="prof-student-subject-chip"><i>${esc(iconFor(a.subject))}</i><b>${esc(profSubject(a.subject))}</b><small>${tr('معامل','Coef.')} ${coefficientOf(a)}</small></span>`).join('')||`<span class="prof-student-subject-chip muted">${tr('لا توجد مادة مرتبطة بعد','Aucune matière liée')}</span>`;
-  return `<article class="prof-class-card prof-student-class-card">
-   <header class="prof-student-class-head">
-    <span class="prof-class-avatar">${professorMoreIcon('students')}</span>
-    <div class="prof-student-class-title"><h3>${esc(classDisplayName(c))}</h3><p><span>${studentCount} ${tr('تلميذ','élève(s)')}</span><i>•</i><span>${subs.length} ${tr('مواد','matière(s)')}</span></p></div>
-    <button class="prof-student-class-arrow" data-manage-class="${esc(c.id)}" aria-label="${tr('فتح القسم','Ouvrir la classe')}">›</button>
-   </header>
-   <div class="prof-class-tags prof-student-subject-tags">${subjectTags}</div>
-   <div class="prof-class-link-state prof-student-link-state">
-    <span class="prof-student-link-icon">${professorMoreIcon(l?'students':'link')}</span>
-    <div>${l?`<span class="linked">${tr('قسم جماعي','Classe collective')}</span><small>${professorCount(teacherCount)}</small>`:`<span>${tr('قسم خاص بحسابك','Classe privée')}</span><small>${tr('يمكنك إنشاء رمز جماعي لربط أساتذة هذا القسم','Vous pouvez créer un code collectif pour relier les professeurs de cette classe')}</small>`}</div>
+ const cards=displayClasses().map(cls=>{
+  const id=esc(cls.id),students=(cls.students||[]).length,subjects=assignmentsForClass(cls.id).length;
+  return `<article class="prof-class-card prof-student-class-card compact-class">
+   <div class="compact-class-row">
+    <button type="button" class="compact-class-open" data-manage-class="${id}">
+     <b dir="auto">${esc(classDisplayName(cls))}</b>
+     <span>${students} ${tr('تلميذ','élève(s)')} · ${subjects} ${tr('مواد','matière(s)')}</span>
+    </button>
+    <details class="compact-class-menu">
+     <summary aria-label="${tr('خيارات القسم','Options de la classe')}">⋮</summary>
+     <div>
+      <button type="button" data-class-subjects="${id}">${tr('إدارة المواد','Gérer les matières')}</button>
+      <button type="button" data-share-class="${id}">${tr('الرمز الجماعي','Code collectif')}</button>
+      <button type="button" data-class-settings="${id}">${tr('إعدادات القسم','Paramètres de la classe')}</button>
+     </div>
+    </details>
    </div>
-   <footer class="prof-student-class-actions">
-    <button class="primary" data-manage-class="${esc(c.id)}">${professorMoreIcon('students')}<span>${tr('إدارة التلاميذ','Gérer les élèves')}</span></button>
-    <button data-share-class="${esc(c.id)}">${professorMoreIcon('link')}<span>${l?tr('الرمز الجماعي','Code collectif'):tr('إنشاء رمز جماعي','Créer un code collectif')}</span></button>
-   </footer>
-  </article>`
+  </article>`;
  }).join('');
- el.innerHTML=`<div class="professor-shell prof-students-reference">${topbar(tr('التلاميذ','Élèves'),tr('إدارة قوائم الأقسام والربط','Listes de classes et liaison'))}
-  <section class="prof-page-head prof-students-head">
-   <div class="prof-students-head-copy"><span class="prof-students-head-icon">${professorMoreIcon('students')}</span><div><h1>${tr('التلاميذ','Élèves')}</h1><p>${tr('اختر القسم لإضافة التلاميذ أو حذفهم. القائمة نفسها تُستخدم في جميع مواد ذلك القسم.','Choisissez une classe pour ajouter ou retirer des élèves. La même liste sert à toutes les matières de la classe.')}</p></div></div>
-   <div class="prof-students-head-actions"><button id="profClassJoin">${professorMoreIcon('link')}<span>${tr('الانضمام برمز القسم','Rejoindre avec un code')}</span></button><button class="primary" id="profClassAddSubject"><span class="plus">+</span><span>${tr('قسم جديد مع مادة','Nouvelle classe + matière')}</span></button></div>
+ el.innerHTML=`<div class="professor-shell prof-students-reference compact-classes">${topbar()}
+  <section class="compact-classes-head">
+   <h1>${tr('التلاميذ','Élèves')}</h1>
+   <div><button type="button" class="primary" id="profClassAdd">+ ${tr('إضافة قسم','Ajouter une classe')}</button><button type="button" id="profClassJoin">${tr('الانضمام برمز','Rejoindre avec un code')}</button></div>
   </section>
-  <section class="prof-class-grid prof-students-class-grid">${cards||`<div class="professor-empty"><div>${professorMoreIcon('students')}</div><h3>${tr('لا توجد أقسام بعد','Aucune classe')}</h3><p>${tr('أنشئ القسم مع أول مادة من تبويب الدرجات، أو انضم إلى قسم جماعي بالرمز.','Créez la classe avec sa première matière depuis Notes, ou rejoignez une classe collective avec son code.')}</p><button class="primary" id="profStudentsCreate">${tr('اذهب إلى الدرجات','Aller aux notes')}</button></div>`}</section>
+  <section class="compact-classes-grid">${cards||`<p class="prof-muted">${tr('لا توجد أقسام بعد','Aucune classe pour le moment')}</p>`}</section>
   ${nav('students')}
  </div>`;
  bindTop(el);bindNav(el);
- q('#profClassAddSubject',el).onclick=openAssignment;
+ q('#profClassAdd',el).onclick=()=>openAssignment('','new',true);
  q('#profClassJoin',el).onclick=openJoinClass;
- q('#profStudentsCreate',el)?.addEventListener('click',()=>{currentView='grades';renderGrades()});
  qa('[data-manage-class]',el).forEach(b=>b.onclick=()=>openClass(b.dataset.manageClass));
- qa('[data-share-class]',el).forEach(b=>b.onclick=()=>shareClass(b.dataset.shareClass))
+ qa('[data-class-subjects]',el).forEach(b=>b.onclick=()=>openClassSubjects(b.dataset.classSubjects));
+ qa('[data-share-class]',el).forEach(b=>b.onclick=()=>{b.closest('details').open=false;void shareClass(b.dataset.shareClass)});
+ qa('[data-class-settings]',el).forEach(b=>b.onclick=()=>openClassSettings(b.dataset.classSettings));
+}
+function openClassSubjects(id){
+ const cls=classById(id);if(!cls)return;
+ const subjects=assignmentsForClass(id);
+ const m=modal(tr('إدارة المواد','Gérer les matières'),`<div class="prof-subject-chip-list">
+  ${subjects.map(a=>`<button type="button" data-class-grade="${esc(a.id)}">${esc(profSubject(a.subject))} · ${tr('معامل','Coef.')} ${coefficientOf(a)}</button>`).join('')}
+  <button type="button" class="primary" id="pv2ManageAddSubject">+ ${tr('إضافة مادة','Ajouter une matière')}</button>
+ </div>`);
+ q('#pv2ManageAddSubject',m.wrap).onclick=()=>{m.close();openAssignment(id)};
+ qa('[data-class-grade]',m.wrap).forEach(b=>b.onclick=()=>{m.close();openGrades(b.dataset.classGrade)});
+}
+function openClassSettings(id){
+ const cls=classById(id);if(!cls)return;
+ const link=linkFor(id);
+ const m=modal(tr('إعدادات القسم','Paramètres de la classe'),`<h3 dir="auto">${esc(classDisplayName(cls))}</h3>
+  ${link?`<p>${professorCount(link.memberCount)}</p><button type="button" id="pv2ClassParticipants">${tr('المشاركون والمغادرة','Participants et départ')}</button>`:
+   `<label>${tr('اسم القسم','Nom de la classe')}<input id="pv2RenameClass" maxlength="100" value="${esc(cls.name)}"></label><button type="button" class="primary" id="pv2SaveClassName">${tr('حفظ','Enregistrer')}</button><p class="professor-msg" role="status"></p>`}`);
+ if(link){q('#pv2ClassParticipants',m.wrap).onclick=()=>{m.close();void openClassMembers(id)};return}
+ q('#pv2SaveClassName',m.wrap).onclick=async e=>{
+  const b=e.currentTarget,msg=q('.professor-msg',m.wrap),name=q('#pv2RenameClass',m.wrap).value.trim();
+  if(!name){msg.textContent=tr('اكتب اسم القسم','Saisissez le nom de la classe');return}
+  if(profile.classes.some(c=>c.id!==id&&c.name.trim().toLowerCase()===name.toLowerCase())){msg.textContent=tr('هذا الاسم مستخدم','Ce nom est déjà utilisé');return}
+  const old=cls.name;b.disabled=true;cls.name=name;
+  try{await saveProfile();m.close();renderClasses()}catch{cls.name=old;msg.textContent=tr('تعذر الحفظ','Enregistrement impossible');b.disabled=false}
+ };
 }
 function professorMoreIcon(name){
  const common='viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"';
@@ -668,6 +698,7 @@ function renderMore(){
     ${row('profMoreBackup','shield',tr('نسخة احتياطية ومسودات','Sauvegarde et brouillons'),tr('تنزيل بياناتك ومراجعة المزامنة','Télécharger vos données et vérifier la synchronisation'))}
    ${row('profMoreAccount','account',tr('إعدادات الحساب','Paramètres du compte'),tr('الملف الشخصي، كلمة المرور وتفضيلات الحساب','Profil, mot de passe et préférences du compte'))}
    ${row('profMoreSettings','school',tr('إعدادات المؤسسة','Paramètres de l’établissement'),tr('معلومات المؤسسة والجهات الرسمية','Informations de l’établissement et autorités officielles'))}
+   ${row('profMoreInstitution','link',tr('ربط بمؤسسة','Rejoindre un établissement'),tr('استخدم الرمز الذي أرسله المدير','Utilisez le code transmis par la direction'))}
    ${row('profMoreSubjects','books',tr('إدارة المواد والأقسام','Gestion des matières et classes'),tr('إضافة وإدارة المواد والأقسام','Ajouter et gérer les matières et les classes'))}
    ${row('profMoreJoin','link',tr('الانضمام برمز القسم','Rejoindre avec un code de classe'),tr('ربط أستاذ آخر بنفس القسم','Relier un autre professeur à la même classe'))}
    ${row('profMoreRefresh','refresh',tr('تحديث البيانات','Actualiser les données'),tr('تحميل أحدث نسخة محفوظة من الخادم','Charger la dernière version enregistrée sur le serveur'))}
@@ -687,10 +718,14 @@ function renderMore(){
   q('#profMoreBackup',el).onclick=reviewGradeDrafts;
  q('#profMoreAccount',el).onclick=openProfessorAccountSettings;
  q('#profMoreSettings',el).onclick=openSettings;
+ q('#profMoreInstitution',el).onclick=()=>window.NataijiDirector?.joinInstitution();
  q('#profMoreSubjects',el).onclick=()=>{currentView='grades';renderGrades()};
  q('#profMoreJoin',el).onclick=openJoinClass;
  q('#profMoreRefresh',el).onclick=async()=>{const b=q('#profMoreRefresh',el);b.disabled=true;try{await flushGradeAutosave();await refreshProfile();toast(tr('تم التحديث','Actualisé'));renderMore()}finally{b.disabled=false}};
- q('#profMoreAppUpdate',el).onclick=()=>{location.assign('/refresh.html')};
+ q('#profMoreAppUpdate',el).onclick=()=>{
+  if(window.nataijiCanReloadApp?.()===false){toast(tr('احفظ عملك أولًا','Enregistrez votre travail d’abord'));return}
+  location.assign('/refresh.html')
+ };
  q('#profMoreLang',el).onclick=async()=>{await flushGradeAutosave();toggleLanguage()};
  q('#profMoreShare',el).onclick=shareNataiji;
  q('#profMorePrivacy',el).onclick=openProfessorPrivacy;
@@ -729,25 +764,25 @@ function openSettings(onboarding=false){
   try{await saveProfile(tr('تم حفظ الإعدادات','Paramètres enregistrés'));m.close();renderCurrent()}catch{profile=normalize(previous);msg.textContent=tr('تعذر الحفظ، أعد المحاولة.','Enregistrement impossible, réessayez.')}finally{b.disabled=false}
  }
 }
-function openAssignment(preselectClass='',forcedMode=''){
+function openAssignment(preselectClass='',forcedMode='',classOnly=false){
  if(typeof preselectClass!=='string')preselectClass='';const returnView=currentView,levels=academicCatalog.levels||[],classes=displayClasses();
  const opts=classes.map(c=>`<option value="${esc(c.id)}" ${preselectClass===c.id?'selected':''}>${linkFor(c.id)?esc(tr('مشترك · ','Partagée · ')):''}${esc(classDisplayName(c))}</option>`).join('');
  const levelOpts=levels.map(l=>`<option value="${esc(l.code)}">${esc(l.code)} — ${esc(fr()?l.fr:l.ar)}</option>`).join('');
  let mode=forcedMode==='new'?'new':forcedMode==='existing'?'existing':(preselectClass||classes.length?'existing':'new');
- const m=modal(preselectClass?tr('إضافة مادة إلى القسم','Ajouter une matière à la classe'):tr('إضافة مادة أو قسم','Ajouter une matière ou une classe'),`
- <div class="prof-assignment-mode" role="tablist">
+ const m=modal(classOnly?tr('إضافة قسم','Ajouter une classe'):preselectClass?tr('إضافة مادة إلى القسم','Ajouter une matière à la classe'):tr('إضافة مادة أو قسم','Ajouter une matière ou une classe'),`
+ <div class="prof-assignment-mode" role="tablist" ${classOnly?'hidden':''}>
   <button type="button" data-assignment-mode="existing">${tr('إضافة مادة لقسم موجود','Ajouter à une classe')}</button>
   <button type="button" data-assignment-mode="new">${tr('إنشاء قسم جديد','Créer une classe')}</button>
  </div>
- <div class="prof-link-explain prof-assignment-help"><p>${tr('اختر المستوى ثم المادة. المواد الرسمية ومعاملاتها تظهر تلقائيًا، والمعامل اليدوي يظهر فقط عند إضافة مادة أخرى.','Choisissez le niveau puis la matière. Les matières officielles et leurs coefficients sont automatiques ; le coefficient manuel n’apparaît que pour une autre matière.')}</p></div>
+ <div class="prof-link-explain prof-assignment-help" ${classOnly?'hidden':''}><p>${tr('اختر المستوى ثم المادة. المواد الرسمية ومعاملاتها تظهر تلقائيًا، والمعامل اليدوي يظهر فقط عند إضافة مادة أخرى.','Choisissez le niveau puis la matière. Les matières officielles et leurs coefficients sont automatiques ; le coefficient manuel n’apparaît que pour une autre matière.')}</p></div>
  <label id="pv2ExistingClassLabel">${tr('القسم','Classe')}<select id="pv2Class">${opts}</select></label>
  <label id="pv2NewClassLabel">${tr('اسم القسم','Nom de la classe')}<input id="pv2NewClass" maxlength="100" placeholder="${tr('مثال: 5AS-C-A','Ex. 5AS-C-A')}"></label>
  <label id="pv2LevelLabel">${tr('المستوى','Niveau')}<select id="pv2Level"><option value="">${tr('اختر المستوى','Choisir le niveau')}</option>${levelOpts}</select><small>${tr('1AS، 2AS، 3AS، 5AS، 6AS، 7AS','1AS, 2AS, 3AS, 5AS, 6AS, 7AS')}</small></label>
  <label id="pv2BranchLabel" style="display:none">${tr('الشعبة','Filière')}<select id="pv2Branch"></select><small id="pv2BranchHint"></small></label>
- <label id="pv2SubjectLabel">${tr('المادة','Matière')}<select id="pv2Subject"><option value="">${tr('اختر المادة','Choisir la matière')}</option></select></label>
+ <label id="pv2SubjectLabel" ${classOnly?'hidden':''}>${tr('المادة','Matière')}<select id="pv2Subject"><option value="">${tr('اختر المادة','Choisir la matière')}</option></select></label>
  <label id="pv2CustomSubjectLabel" style="display:none">${tr('مادة أخرى','Autre matière')}<input id="pv2CustomSubject" maxlength="100"></label>
  <label id="pv2CoefficientLabel" style="display:none">${tr('المعامل','Coefficient')}<input id="pv2Coefficient" type="number" inputmode="decimal" min="0.25" max="20" step="0.25" value="1"><small id="pv2CoefficientHint"></small></label>
- <button class="primary" id="pv2SaveAssignment">${tr('إضافة المادة','Ajouter la matière')}</button><p class="professor-msg"></p>`);
+ <button class="primary" id="pv2SaveAssignment">${classOnly?tr('إنشاء القسم','Créer la classe'):tr('إضافة المادة','Ajouter la matière')}</button><p class="professor-msg"></p>`);
  m.wrap.classList.add('prof-assignment-modal');
  const sel=q('#pv2Class',m.wrap),existingLabel=q('#pv2ExistingClassLabel',m.wrap),newLabel=q('#pv2NewClassLabel',m.wrap),levelSel=q('#pv2Level',m.wrap),levelLabel=q('#pv2LevelLabel',m.wrap),branchLabel=q('#pv2BranchLabel',m.wrap),branchSel=q('#pv2Branch',m.wrap),branchHint=q('#pv2BranchHint',m.wrap),subjectSel=q('#pv2Subject',m.wrap),customLabel=q('#pv2CustomSubjectLabel',m.wrap),customInput=q('#pv2CustomSubject',m.wrap),coefLabel=q('#pv2CoefficientLabel',m.wrap),coef=q('#pv2Coefficient',m.wrap),coefHint=q('#pv2CoefficientHint',m.wrap);
  if(preselectClass)sel.value=preselectClass;else if(mode==='existing'&&!sel.value&&sel.options.length)sel.selectedIndex=0;
@@ -792,9 +827,16 @@ function openAssignment(preselectClass='',forcedMode=''){
   if(mode==='existing'&&!existing){msg.textContent=tr('اختر القسم أولًا','Choisissez d’abord la classe');return}
   if(!levelCode||!level){msg.textContent=tr('اختر المستوى أولًا','Choisissez d’abord le niveau');return}
   if(branches.length&&!branchCode){msg.textContent=tr('اختر الشعبة أولًا','Choisissez d’abord la filière');return}
-  if(!subject){msg.textContent=tr('اختر المادة أو اكتب مادة أخرى','Choisissez une matière ou saisissez une autre matière');return}
+  if(!classOnly&&!subject){msg.textContent=tr('اختر المادة أو اكتب مادة أخرى','Choisissez une matière ou saisissez une autre matière');return}
   if(mode==='new'&&!className){msg.textContent=tr('اكتب اسم القسم','Saisissez le nom de la classe');return}
-  if(!Number.isFinite(coefficient)||coefficient<=0||coefficient>20){msg.textContent=tr('أدخل معاملًا صحيحًا أكبر من 0','Saisissez un coefficient valide supérieur à 0');return}
+  if(!classOnly&&(!Number.isFinite(coefficient)||coefficient<=0||coefficient>20)){msg.textContent=tr('أدخل معاملًا صحيحًا أكبر من 0','Saisissez un coefficient valide supérieur à 0');return}
+  if(classOnly){
+   if(profile.classes.some(c=>c.name.trim().toLowerCase()===className.toLowerCase())){msg.textContent=tr('هذا الاسم مستخدم','Ce nom est déjà utilisé');return}
+   const id=uid(),button=q('#pv2SaveAssignment',m.wrap);button.disabled=true;
+   profile.classes.push({id,name:className,levelCode,branchCode,students:[],sharedClassId:''});
+   try{await saveProfile();m.close();openClass(id)}catch{profile.classes=profile.classes.filter(c=>c.id!==id);msg.textContent=tr('تعذر الحفظ','Enregistrement impossible');button.disabled=false}
+   return
+  }
   const snapshot=structuredClone(profile);let cls=existing,classId=existing?.id||'';
   if(!cls){
    const same=profile.classes.find(x=>x.name.trim().toLowerCase()===className.toLowerCase());

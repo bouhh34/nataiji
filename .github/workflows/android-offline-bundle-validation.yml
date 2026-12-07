@@ -3,6 +3,8 @@ name: Android offline bundle validation
 on:
   pull_request:
     paths:
+      - 'public/index.html'
+      - 'public/sw.js'
       - 'native/android/**'
       - 'scripts/prepare-android-print.mjs'
       - 'scripts/android-offline-asset-regression.mjs'
