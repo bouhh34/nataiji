@@ -551,6 +551,12 @@ try{
  const multiPdf=await decisions.pdf({format:'A4',preferCSSPageSize:true,printBackground:true});
  const multiDoc=await getDocument({data:new Uint8Array(multiPdf),useSystemFonts:true}).promise;
  check('bulk annual PDF dedicates one page each to three pupils including the absent pupil',multiDoc.numPages===3,String(multiDoc.numPages));
+ const pdfPages=await Promise.all(Array.from({length:multiDoc.numPages},async(_,index)=>{
+  const pdfPage=await multiDoc.getPage(index+1),text=await pdfPage.getTextContent();
+  return text.items.map(item=>item.str||'').join(' ').replace(/\s+/g,' ');
+ }));
+ check('each annual PDF page preserves its date and signature, with absence on the correct page',pdfPages.length===3&&pdfPages.every(text=>text.includes('Le Professeur')&&text.includes('Date'))&&pdfPages[1].includes('Absent au 3e trimestre'));
+
  await multiDoc.destroy();await decisions.close();
 
  await page.locator('[data-report-section="collective"]').click();
