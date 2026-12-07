@@ -211,6 +211,19 @@ try{
   return (await fetch('/api/professor/classes/'+encodeURIComponent(profile.classes[0].id)+'/results?mode=individual&term=1')).json();
  });
  check('individual reports run before sharing',individual.ok===true&&individual.sharedClassId===''&&individual.subjects.length===11);
+ check('report periods offer exactly three options',await page.locator('[data-results-term]').count()===3&&await page.locator('[data-results-term="4"]').count()===0);
+ await page.locator('[data-results-term="3"]').click();
+ await page.locator('#pv2PrintAllStudents').waitFor();
+ const privateFinal=await capturePrint('#pv2PrintAllStudents');
+ const privateFinalTable=await privateFinal.locator('.secondary-bulletin-table').evaluate(el=>el.outerHTML);
+ await privateFinal.close();
+ await page.locator('[data-report-section="own"]').click();
+ await page.locator('#pv2ReportBulletins').click();
+ await page.locator('[data-report-student]').first().click();
+ check('own final-term bulletin is limited to the professor’s two subjects',await page.locator('.secondary-bulletin-table tbody>tr').count()===2&&await page.locator('.secondary-bulletin-table .historical-term-head').count()===2);
+ check('final-term preview includes the same annual summary as the printable report',(await page.locator('.prof-final-term-preview .official-bulletin-summary').innerText()).includes('المعدل العام السنوي'));
+ await page.locator('.professor-x').click();
+
  const unsharedCollective=await page.evaluate(async()=>{const p=await fetch('/api/professor/profile');const j=await p.json();const id=j.profile.classes[0].id;const r=await fetch('/api/professor/classes/'+encodeURIComponent(id)+'/results?term=1');return{status:r.status,body:await r.json()}});
  check('individual professor cannot open collective student bulletins before sharing',unsharedCollective.status===409&&unsharedCollective.body?.error==='collective_mode_required',JSON.stringify(unsharedCollective));
  await page.locator('[data-report-section="collective"]').click();
@@ -229,6 +242,14 @@ try{
  check('identical grades and coefficients produce identical individual and collective results',JSON.stringify(comparable(individual))===JSON.stringify(comparable(collectiveBeforeJoin)));
  check('shared class code has strong expected format',/^CL-[A-F0-9]{32}$/.test(code),code);
  await page.locator('.professor-x').click();
+ await page.locator('[data-prof-nav="reports"]').click();
+ await page.locator('[data-report-section="collective"]').click();
+ await page.locator('[data-results-term="3"]').click();
+ await page.locator('#pv2PrintAllStudents').waitFor();
+ const sharedFinal=await capturePrint('#pv2PrintAllStudents');
+ check('individual and collective annual bulletin tables are identical for the same grades',await sharedFinal.locator('.secondary-bulletin-table').evaluate(el=>el.outerHTML)===privateFinalTable);
+ await sharedFinal.close();
+
 
  await page.locator('[data-prof-nav="grades"]').click();
  await page.locator('#pv2ManageSubjects').click();
@@ -352,11 +373,27 @@ try{
  check('leaving grade page auto-saves professor grades',autosavedResults.includes((145/28).toFixed(2)),autosavedResults);
  const allCurriculum=await collectiveResult(1);
  check('collective results include the full official curriculum and missing marks as zero',allCurriculum.subjects.length===11&&allCurriculum.officialCoefficientTotal===28&&allCurriculum.assignedCoefficientTotal===11&&allCurriculum.students[0].complete===false&&allCurriculum.subjects.filter(s=>!s.assigned).every(s=>allCurriculum.students[0].subjectResults.find(r=>r.key===s.key)?.aggregateAverage===0),JSON.stringify({total:allCurriculum.officialCoefficientTotal,assigned:allCurriculum.assignedCoefficientTotal,subjects:allCurriculum.subjects.length}));
- await page.locator('[data-results-term="4"]').click();
+ await page.locator('[data-results-term="3"]').click();
  await page.locator('#pv2ResultsBody .prof-collective-roster').waitFor({state:'visible',timeout:10000});
  const term3Results=await page.locator('#pv2ResultsBody').innerText();
  const annualCollective=((95/6)*6+15*4+(89/6))/28;
  check('shared annual result combines both professors with official coefficients',term3Results.includes(annualCollective.toFixed(2)),term3Results);
+ const finalPrint=await capturePrint('#pv2PrintAllStudents');
+ const finalTable=finalPrint.locator('.secondary-bulletin-table'),finalHeader=await finalTable.locator('thead').innerText();
+ check('final bulletin retains all ten columns and the three trimester averages',await finalTable.locator('th').count()===10&&['الاختبار /20','الامتحان النهائي','معدل الفصل الأول','معدل الفصل الثاني','معدل الفصل الثالث','المعدل العام للمادة','المعامل','النقاط الموزونة','ملاحظات الأستاذ'].every(label=>finalHeader.includes(label)));
+ const missingCells=await finalTable.locator('tbody tr').filter({hasText:'Éducation islamique'}).locator('td').allTextContents();
+ check('unentered annual grades and weighted marks print as dashes',missingCells.length===10&&[1,2,3,4,5,6,8].every(index=>missingCells[index]==='—'));
+ const annualPages=await finalPrint.locator('.student-page').count(),finalPdf=await finalPrint.pdf({format:'A4',preferCSSPageSize:true,printBackground:true});
+ const {getDocument}=await import('pdfjs-dist/legacy/build/pdf.mjs');
+ const parsed=await getDocument({data:new Uint8Array(finalPdf),useSystemFonts:true}).promise;
+ const finalPdfPage=await parsed.getPage(1),bounds=finalPdfPage.getViewport({scale:1});
+ check('actual final-term PDF has one portrait A4 page per student',parsed.numPages===annualPages&&Math.abs(bounds.width-595.3)<3&&Math.abs(bounds.height-841.9)<3,JSON.stringify({pages:parsed.numPages,annualPages,width:bounds.width,height:bounds.height}));
+ check('final-term print retains the emblem, date, signature and annual average',await finalPrint.locator('.official-head img').count()===annualPages&&await finalPrint.locator('.official-date-line').count()===annualPages&&await finalPrint.locator('.signature-zone').count()===annualPages&&(await finalPrint.locator('.official-bulletin-summary').innerText()).includes(annualCollective.toFixed(2)));
+ await parsed.destroy();await finalPrint.close();
+ const finalList=await capturePrint('#pv2PrintClass');
+ check('third-term general list prints the annual total instead of the third trimester only',(await finalList.locator('.average-head').innerText()).includes('المعدل العام السنوي')&&(await finalList.locator('.general-value').first().innerText())===annualCollective.toFixed(2));
+ await finalList.close();
+
 
  await page.reload({waitUntil:'domcontentloaded'});
  await page.locator('.prof-reference-hero').waitFor({state:'visible',timeout:12000});
@@ -481,6 +518,13 @@ try{
  const seededNumbers=await page.evaluate(async id=>{
   const data=await (await fetch('/api/professor/profile')).json(),cls=data.profile.classes.find(item=>item.id===id);
   cls.students=[{id:'call-a',name:'A',callNumber:2},{id:'call-b',name:'B',callNumber:2},{id:'call-c',name:'C'}];
+  for(const assignment of data.profile.assignments.filter(item=>item.classId===id)){
+   const record=value=>({tests:[value],exam:value});
+   data.profile.marks[assignment.id]={
+    'call-a':{terms:{1:record('12'),2:record('12'),3:record('12')}},
+    'call-b':{terms:{1:record('8'),2:record('8'),3:record('ABSENT')}}
+   };
+  }
   const result=await fetch('/api/professor/profile',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({profile:data.profile})});
   return result.ok;
  },newClassId);
@@ -499,6 +543,22 @@ try{
  }
  check('individual reports only list individual classes',await page.locator('#pv2ResultsClass option').count()===1&&await page.locator('#pv2ResultsClass').inputValue()===newClassId);
  check('active report has a checkmark and actions use primary and outline styles',await page.locator('[aria-pressed="true"][data-report-section] .report-mode-mark svg').count()===1&&await page.locator('#pv2PrintClass.primary').isVisible()&&await page.locator('#pv2ReportBulletins.report-bulletins-outline').isVisible());
+ await page.locator('[data-results-term="3"]').click();
+ await page.locator('#pv2PrintAllStudents').waitFor();
+ const decisions=await capturePrint('#pv2PrintAllStudents');
+ const decisionTexts=await decisions.locator('.official-bulletin-summary').allTextContents();
+ check('annual decisions show pass, fail with third-term absence, and pending without marks',decisionTexts.length===3&&decisionTexts[0].includes('ناجح')&&decisionTexts[1].includes('راسب')&&decisionTexts[1].includes('غائب في الفصل الثالث')&&decisionTexts[2].includes('في انتظار اكتمال النتائج'),decisionTexts.join(' | '));
+ const multiPdf=await decisions.pdf({format:'A4',preferCSSPageSize:true,printBackground:true});
+ const multiDoc=await getDocument({data:new Uint8Array(multiPdf),useSystemFonts:true}).promise;
+ check('bulk annual PDF dedicates one page each to three pupils including the absent pupil',multiDoc.numPages===3,String(multiDoc.numPages));
+ const pdfPages=await Promise.all(Array.from({length:multiDoc.numPages},async(_,index)=>{
+  const pdfPage=await multiDoc.getPage(index+1),text=await pdfPage.getTextContent();
+  return text.items.map(item=>item.str||'').join(' ').replace(/\s+/g,' ');
+ }));
+ check('each annual PDF page preserves its date and signature, with absence on the correct page',pdfPages.length===3&&pdfPages.every(text=>text.includes('Le Professeur')&&text.includes('Date'))&&pdfPages[1].includes('Absent au 3e trimestre'));
+
+ await multiDoc.destroy();await decisions.close();
+
  await page.locator('[data-report-section="collective"]').click();
  await page.locator('#pv2PrintClass').waitFor();
  check('collective reports exclude individual classes',!(await page.locator('#pv2ResultsClass option').allTextContents()).some(label=>label.includes('2AS-Renamed QA')));

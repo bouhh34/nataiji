@@ -7728,7 +7728,7 @@ html.nataiji-professor-mode #profSyncStatus button {min-height:32px;padding:2px 
 .nataiji-professor-mode #pv2ResultsBody .report-bulletins-outline {border:1px solid #178269;color:#096449;background:#fff}
 .nataiji-professor-mode .report-mode-class {display:grid;gap:4px}
 .nataiji-professor-mode .report-mode-class select {min-height:44px;font:inherit;border:1px solid #d7e4df;border-radius:10px;padding-inline:8px;background:#fff}
-.nataiji-professor-mode .report-mode-periods {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px}
+.nataiji-professor-mode .report-mode-periods {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px}
 .nataiji-professor-mode .report-mode-periods button {min-height:44px;padding:4px;font-size:12px}
 .nataiji-professor-mode .report-mode-periods button.on {background:#137956;color:white}
 .nataiji-professor-mode #pv2ResultsBody,.nataiji-professor-mode .report-mode-result,.nataiji-professor-mode .report-mode-students {display:grid;gap:7px}
@@ -7753,3 +7753,9 @@ html.nataiji-professor-mode #profSyncStatus button {min-height:32px;padding:2px 
 .class-management-actions>button {display:flex;align-items:center;gap:8px;min-height:42px;text-align:start}
 .class-management-actions>#profLeaveClass {color:#9a2929;border-color:#e3c3c3}
 .class-management-actions>small {font-size:12px;color:#435e55}
+
+.nataiji-professor-mode .prof-final-term-preview .official-bulletin-summary {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;margin-block:8px}
+.nataiji-professor-mode .prof-final-term-preview .official-bulletin-summary>div {display:grid;gap:4px;padding:7px;border:1px solid #d7e4df;border-radius:8px}
+.nataiji-professor-mode .prof-final-term-preview .official-bulletin-summary :is(.dual-ar,.dual-fr) {display:block}
+.nataiji-professor-mode .prof-final-term-preview .student-info {display:grid;gap:4px;margin-block:6px;font-size:12px}
+.nataiji-professor-mode .prof-final-term-preview .student-info .dual-info {display:flex;justify-content:space-between;gap:5px}

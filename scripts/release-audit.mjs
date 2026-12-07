@@ -355,7 +355,10 @@ assert('professor quick add returns to new subject grade entry', /gradeMatch=.*\
 assert('shared professor classes are explicitly labelled in selector', /مشترك · /.test(professorV2) && /Partagée · /.test(professorV2));
 assert('professor full absence displays absent while calculation stays zero', /function professorTermFullyAbsent/.test(professorV2) && /professorTermFullyAbsent\(m,term\)\?tr\('غائب','Absent'\)/.test(professorV2) && /if\(professorIsAbsent\(v\)\)return 0/.test(professorV2));
 assert('fully absent students stay only in collective list', /function professorStudentFullyAbsent/.test(professorV2) && /allRows\.filter\(row=>!professorStudentFullyAbsent\(row\)\)/.test(professorV2) && /const orderedStudents=\[\.\.\.\(data\.students\|\|\[\]\)\]/.test(professorV2));
-assert('individual professor bulletin blocks fully absent student', /if\(professorStudentFullyAbsent\(row\)\)\{toast/.test(professorV2));
+assert('final-term bulletins retain absent pupils while ordinary term bulletins preserve the absence filter',
+ /if\(!\(data\.annual\?\?data\.term===3\)&&professorStudentFullyAbsent\(row\)\)/.test(professorV2) &&
+ /rows=\(data\.annual\?\?data\.term===3\)\?allRows:allRows\.filter/.test(professorV2) &&
+ /غائب في الفصل الثالث/.test(professorV2));
 assert('professor compact grade table is scoped to professor workspace', /prof-grade-compact-table/.test(professorV2) && /\.nataiji-professor-mode \.prof-grade-reference \.prof-grade-compact-table/.test(professorV2Css));
 assert('professor compact grade entry keeps verified save path', /forceProfessorGradeSave\(\)/.test(professorV2) && /professor_grade_verification_failed/.test(professorV2));
 assert('professor assignment dialog separates existing and new class flows', /data-assignment-mode="existing"/.test(professorV2) && /data-assignment-mode="new"/.test(professorV2) && /id="pv2ExistingClassLabel"/.test(professorV2) && /id="pv2NewClassLabel"/.test(professorV2));
@@ -377,8 +380,8 @@ assert('student bulletin decision and signatures are easy to read', /official-bu
 assert('bulletin summary has more vertical space', /official-bulletin-summary>div\{min-height:14mm/.test(professorV2));
 assert('Arabic official header is balanced against French', /official-student-bulletin-doc \.official-ar\{font-size:11\.7pt/.test(professorV2) && /class-list-doc \.official-ar\{font-size:11\.5pt/.test(professorV2));
 assert('professor batch bulletin label says one student per A4', /كشوف التلاميذ الرسمية – طالب واحد لكل A4/.test(professorV2) && /Bulletins officiels – 1 élève par A4/.test(professorV2));
-assert('professor v2 cache-busted asset is current', /professor-v2\.js\?v=97/.test(index));
-assert('professor v2 stylesheet cache-busted asset is current', /professor-v2\.css\?v=55/.test(index));
+assert('professor v2 cache-busted asset is current', /professor-v2\.js\?v=98/.test(index));
+assert('professor v2 stylesheet cache-busted asset is current', /professor-v2\.css\?v=56/.test(index));
 const ownerStaff = read('public/owner-staff-v1.js');
 assert('owner professor tools support official branches', /staffClassBranch/.test(ownerStaff) && /data-branch/.test(ownerStaff) && /subjectOptions\(catalog,level,branch\)/.test(ownerStaff));
 assert('owner staff cache-busted asset is current', /owner-staff-v1\.js\?v=7/.test(index));
