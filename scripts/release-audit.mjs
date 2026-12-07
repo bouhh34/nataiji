@@ -363,7 +363,7 @@ assert('official professor coefficient field is hidden unless manual', /id="pv2C
 assert('professor shared class badge is explicit on grades page', /prof-shared-class-badge/.test(professorV2) && /tr\('مشترك','Partagée'\)/.test(professorV2));
 assert('official professor coefficient stays automatic and manual coefficient is custom-only', /if\(spec\?\.official\)\{coef\.value=spec\.coefficient;coef\.readOnly=true/.test(professorV2) && /const .*manual=subjectSel\.value==='__other__'\|\|\(subjectSel\.value&&!spec\?\.official\)/.test(professorV2) && /coefLabel\.style\.display=manual\?'grid':'none'/.test(professorV2));
 assert('professor grade cards are compact with grade entry as primary action', /prof-compact-subject-card/.test(professorV2) && /primary-card-action/.test(professorV2) && /Professor workflow simplification v47/.test(professorV2Css));
-assert('professor reports remove duplicate collective entry and term icons', /prof-report-switcher-premium/.test(professorV2) && !/prof-collective-entry prof-collective-entry-premium/.test(professorV2.slice(professorV2.indexOf('function renderReportsHub'),professorV2.indexOf('async function renderResults'))) && !/data-own-report-term="\$\{t\}"[^>]*><span/.test(professorV2));
+assert('professor reports remove duplicate collective entry and term icons', /report-mode-cards/.test(professorV2) && !/prof-collective-entry prof-collective-entry-premium/.test(professorV2.slice(professorV2.indexOf('function renderReportsHub'),professorV2.indexOf('async function renderResults'))) && !/data-own-report-term="\$\{t\}"[^>]*><span/.test(professorV2));
 assert('collective PDF uses compact values and compact absence labels', /function compactResultText/.test(professorV2) && /class="collective-absent"/.test(professorV2) && /td class="subject-value"/.test(professorV2));
 
 assert('professor absence stays labelled in documents', /if\(professorIsAbsent\(v\)\)return professorAbsentLabel\(student\)/.test(professorV2) && /professorReportTermAverage/.test(professorV2));
@@ -377,8 +377,8 @@ assert('student bulletin decision and signatures are easy to read', /official-bu
 assert('bulletin summary has more vertical space', /official-bulletin-summary>div\{min-height:14mm/.test(professorV2));
 assert('Arabic official header is balanced against French', /official-student-bulletin-doc \.official-ar\{font-size:11\.7pt/.test(professorV2) && /class-list-doc \.official-ar\{font-size:11\.5pt/.test(professorV2));
 assert('professor batch bulletin label says one student per A4', /كشوف التلاميذ الرسمية – طالب واحد لكل A4/.test(professorV2) && /Bulletins officiels – 1 élève par A4/.test(professorV2));
-assert('professor v2 cache-busted asset is current', /professor-v2\.js\?v=96/.test(index));
-assert('professor v2 stylesheet cache-busted asset is current', /professor-v2\.css\?v=54/.test(index));
+assert('professor v2 cache-busted asset is current', /professor-v2\.js\?v=97/.test(index));
+assert('professor v2 stylesheet cache-busted asset is current', /professor-v2\.css\?v=55/.test(index));
 const ownerStaff = read('public/owner-staff-v1.js');
 assert('owner professor tools support official branches', /staffClassBranch/.test(ownerStaff) && /data-branch/.test(ownerStaff) && /subjectOptions\(catalog,level,branch\)/.test(ownerStaff));
 assert('owner staff cache-busted asset is current', /owner-staff-v1\.js\?v=7/.test(index));
