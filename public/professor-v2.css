@@ -7728,7 +7728,7 @@ html.nataiji-professor-mode #profSyncStatus button {min-height:32px;padding:2px 
 .nataiji-professor-mode #pv2ResultsBody .report-bulletins-outline {border:1px solid #178269;color:#096449;background:#fff}
 .nataiji-professor-mode .report-mode-class {display:grid;gap:4px}
 .nataiji-professor-mode .report-mode-class select {min-height:44px;font:inherit;border:1px solid #d7e4df;border-radius:10px;padding-inline:8px;background:#fff}
-.nataiji-professor-mode .report-mode-periods {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px}
+.nataiji-professor-mode .report-mode-periods {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px}
 .nataiji-professor-mode .report-mode-periods button {min-height:44px;padding:4px;font-size:12px}
 .nataiji-professor-mode .report-mode-periods button.on {background:#137956;color:white}
 .nataiji-professor-mode #pv2ResultsBody,.nataiji-professor-mode .report-mode-result,.nataiji-professor-mode .report-mode-students {display:grid;gap:7px}
