@@ -338,6 +338,8 @@ try{
  check('second professor annual subject average weights trimesters 1, 2 and 3',(await page.locator('[data-annual]').first().innerText()).trim()===(89/6).toFixed(2)+'/20');
  await page.locator('[data-prof-nav="reports"]').click();
  await page.locator('.prof-report-switcher').waitFor({state:'visible',timeout:10000});
+ check('reports automatically select the shared class mode when arriving from its grades',await page.locator('[data-report-section="collective"].on').count()===1);
+ await page.locator('[data-report-section="own"]').click();
  check('reports opens with combined subject lists separated from collective results',await page.locator('[data-report-section="own"].on').count()===1&&await page.locator('[data-open-own-class-report]').count()>=1);
  check('collective reports explicitly expose bulletin and list',(await page.locator('[data-report-section]').count())===3);
  await page.locator('[data-report-section="collective"]').first().click();

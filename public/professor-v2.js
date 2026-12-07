@@ -362,7 +362,20 @@ function nav(active='home'){return `<nav class="professor-nav">
  <button class="${active==='reports'?'on':''}" data-prof-nav="reports"><span>${professorMoreIcon('reports')}</span>${tr('التقارير','Rapports')}</button>
  <button class="${active==='more'?'on':''}" data-prof-nav="more"><span>${professorMoreIcon('more')}</span>${tr('المزيد','Plus')}</button>
  </nav>`}
-function bindNav(el){qa('[data-prof-nav]',el).forEach(b=>b.onclick=async()=>{await flushGradeAutosave();currentView=b.dataset.profNav;renderCurrent()})}
+function bindNav(el){
+ qa('[data-prof-nav]',el).forEach(button=>button.onclick=async()=>{
+  const view=button.dataset.profNav,previous=currentView;
+  await flushGradeAutosave();
+  if(view==='reports'){
+   if(previous.startsWith('results:'))return renderCurrent();
+   const [,id]=previous.split(':'),classId=previous.startsWith('class:')?id:
+    previous.startsWith('grade:')?profile.assignments.find(a=>a.id===id)?.classId:'';
+   const cls=classById(classId);
+   if(cls)return renderResults(cls.id,1,classManagementMode(cls));
+  }
+  currentView=view;return renderCurrent();
+ });
+}
 
 function professorCount(n){return fr()?`${n} professeur${n===1?'':'s'}`:n===1?'أستاذ واحد':n===2?'أستاذان':`${n} أساتذة`}
 function archivedAssignmentsPanel(){
