@@ -29,7 +29,6 @@ html.nataiji-director-mode body{background:#f5f8f7;color:#173a42}
 .director-member>div,.director-record>div{display:grid;gap:5px}.director-member b,.director-record b{font-size:14px}.director-member small,.director-record small{font-size:11px;color:#668086}
 .director-empty,.director-loading{padding:32px;border-radius:15px;background:#fff;color:#587578;text-align:center}
 #inviteResult b{font-size:18px;letter-spacing:1px;display:block;margin:10px 0;color:#075c55;overflow-wrap:anywhere}
-#directorStaffJoin{position:fixed;z-index:50;inset-inline-start:12px;bottom:88px;background:#087866;color:#fff;border:1px solid #fff;border-radius:999px;padding:9px 12px;font-weight:700;font-size:11px;box-shadow:0 3px 10px rgba(0,0,0,.15)}
 @media(max-width:790px){.director-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.director-top{padding:12px 16px}.director-wrap{padding:20px 14px 65px}}
 @media(max-width:420px){.director-welcome{display:block;padding:20px}.director-welcome button{margin-top:12px}.director-grid{gap:9px}.director-card{min-height:120px;padding:12px}.director-stats article{display:grid;gap:5px}.director-brand b{font-size:14px}.director-brand small{font-size:10px}.director-actions button{padding:8px;font-size:11px}.director-wrap>h3{font-size:17px}}
 @media print{.director-top,.director-actions,.director-tools,#directorStaffJoin{display:none!important}.director-app{background:#fff}}

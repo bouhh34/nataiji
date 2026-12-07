@@ -227,7 +227,12 @@ try{
  await page.locator('#pv2JoinNow').click();
  await page.locator('.prof-class-card').waitFor({state:'visible',timeout:10000});
  const cardText=await page.locator('.prof-class-card').first().innerText();
- check('second professor joins same class',cardText.includes('2AS-A') && /أستاذان|2\s+أساتذة|2\s+professeurs/.test(cardText),cardText);
+ check('joined class card shows the name without collaboration details',cardText.includes('2AS-A')&&!/أستاذان|2\s+أساتذة|2\s+professeurs/.test(cardText),cardText);
+ await page.locator('.compact-class-menu summary').first().click();
+ await page.locator('[data-class-settings]').first().click();
+ const settingsText=await page.locator('.professor-modal').innerText();
+ check('second professor joins same class',settingsText.includes('2AS-A')&&/أستاذان|2\s+أساتذة|2\s+professeurs/.test(settingsText),settingsText);
+ await page.locator('.professor-x').click();
 
  await page.locator('[data-manage-class]').first().click();
  check('shared roster is visible to second professor',await page.locator('.prof-student-row').count()===1,await page.locator('.prof-student-row').first().innerText());
