@@ -756,11 +756,14 @@ app.post('/api/professor/classes/join',classJoinRate,auth,professorSpaceActor,as
   if((data.removedUserIds||[]).includes(String(req.user.id))){await client.query('ROLLBACK');return res.status(403).json({error:'shared_membership_removed'})}
   cls=requestedLocalId?profile.classes.find(x=>x.id===requestedLocalId):null;
   const existing=profile.classes.find(x=>x.sharedClassId===shared.class_id);if(existing)cls=existing;
-  if(cls&&!cls.sharedClassId&&(cls.students.length||profile.assignments.some(a=>a.classId===cls.id))){await client.query('ROLLBACK');return res.status(409).json({error:'class_contains_records'})}
+  if(cls&&!cls.sharedClassId&&(cls.students.length||profile.assignments.some(a=>a.classId===cls.id))&&!professorSharedClassSame(cls,data)){await client.query('ROLLBACK');return res.status(409).json({error:'class_contains_records'})}
   if(cls?.sharedClassId&&cls.sharedClassId!==shared.class_id){await client.query('ROLLBACK');return res.status(409).json({error:'professor_class_already_linked'})}
   await archiveProfessorProfileVersion(req.user.id,client,'before-join',profile);
   if(!cls){cls={id:crypto.randomUUID(),name:'قسم',students:[],sharedClassId:shared.class_id};profile.classes.push(cls)}
+  const beforeJoin=structuredClone(profile);
   applyProfessorSharedClassData(cls,data);cls.sharedClassId=shared.class_id;
+  const conflict=await professorSharedSubjectConflict(req.user.id,beforeJoin,profile,client);
+  if(conflict){await client.query('ROLLBACK');return res.status(409).json({error:'shared_subject_taken',...conflict})}
   await client.query('INSERT INTO nataiji_professor_class_members(class_id,user_id,role) VALUES($1,$2,$3) ON CONFLICT DO NOTHING',[shared.class_id,req.user.id,shared.owner_user_id===req.user.id?'owner':'member']);
   await client.query('UPDATE nataiji_professor_profiles SET data=$2::jsonb,updated_at=now() WHERE user_id=$1',[req.user.id,JSON.stringify(cleanProfessorProfile(profile))]);await client.query('COMMIT');
  }catch(e){await client.query('ROLLBACK');throw e}finally{client.release()}
