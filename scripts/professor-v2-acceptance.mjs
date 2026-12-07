@@ -518,6 +518,13 @@ try{
  const seededNumbers=await page.evaluate(async id=>{
   const data=await (await fetch('/api/professor/profile')).json(),cls=data.profile.classes.find(item=>item.id===id);
   cls.students=[{id:'call-a',name:'A',callNumber:2},{id:'call-b',name:'B',callNumber:2},{id:'call-c',name:'C'}];
+  for(const assignment of data.profile.assignments.filter(item=>item.classId===id)){
+   const record=value=>({tests:[value],exam:value});
+   data.profile.marks[assignment.id]={
+    'call-a':{terms:{1:record('12'),2:record('12'),3:record('12')}},
+    'call-b':{terms:{1:record('8'),2:record('8'),3:record('ABSENT')}}
+   };
+  }
   const result=await fetch('/api/professor/profile',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({profile:data.profile})});
   return result.ok;
  },newClassId);
@@ -536,6 +543,16 @@ try{
  }
  check('individual reports only list individual classes',await page.locator('#pv2ResultsClass option').count()===1&&await page.locator('#pv2ResultsClass').inputValue()===newClassId);
  check('active report has a checkmark and actions use primary and outline styles',await page.locator('[aria-pressed="true"][data-report-section] .report-mode-mark svg').count()===1&&await page.locator('#pv2PrintClass.primary').isVisible()&&await page.locator('#pv2ReportBulletins.report-bulletins-outline').isVisible());
+ await page.locator('[data-results-term="3"]').click();
+ await page.locator('#pv2PrintAllStudents').waitFor();
+ const decisions=await capturePrint('#pv2PrintAllStudents');
+ const decisionTexts=await decisions.locator('.official-bulletin-summary').allTextContents();
+ check('annual decisions show pass, fail with third-term absence, and pending without marks',decisionTexts.length===3&&decisionTexts[0].includes('ناجح')&&decisionTexts[1].includes('راسب')&&decisionTexts[1].includes('غائب في الفصل الثالث')&&decisionTexts[2].includes('في انتظار اكتمال النتائج'),decisionTexts.join(' | '));
+ const multiPdf=await decisions.pdf({format:'A4',preferCSSPageSize:true,printBackground:true});
+ const multiDoc=await getDocument({data:new Uint8Array(multiPdf),useSystemFonts:true}).promise;
+ check('bulk annual PDF dedicates one page each to three pupils including the absent pupil',multiDoc.numPages===3,String(multiDoc.numPages));
+ await multiDoc.destroy();await decisions.close();
+
  await page.locator('[data-report-section="collective"]').click();
  await page.locator('#pv2PrintClass').waitFor();
  check('collective reports exclude individual classes',!(await page.locator('#pv2ResultsClass option').allTextContents()).some(label=>label.includes('2AS-Renamed QA')));
