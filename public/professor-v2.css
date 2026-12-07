@@ -7668,23 +7668,42 @@ html.nataiji-professor-mode body{background:#f4f7f6;min-height:100vh;overflow-x:
 .nataiji-professor-mode .prof-grade-reference .prof-grade-absence-tip p{font-size:10px!important;line-height:1.35}
 }
 
-/* Compact roster entry point */
+/* Class list and roster */
 .nataiji-professor-mode .compact-classes-head {display:grid;gap:8px;margin-block:8px 12px}
 .nataiji-professor-mode .compact-classes-head h1 {font-size:clamp(20px,5vw,27px);margin:0}
 .nataiji-professor-mode .compact-classes-head>div {display:flex;flex-wrap:wrap;gap:8px}
 .nataiji-professor-mode .compact-classes-head button {min-height:44px}
 .nataiji-professor-mode .compact-classes-grid {display:grid;gap:8px;grid-template-columns:repeat(auto-fit,minmax(min(100%,270px),1fr))}
-.nataiji-professor-mode .prof-students-reference .compact-class {display:block!important;overflow:visible!important;padding:4px 8px!important;min-height:0!important;border-radius:14px}
-.nataiji-professor-mode .compact-class-row {display:flex;align-items:flex-start;gap:4px}
-.nataiji-professor-mode .compact-class-open {display:grid;gap:2px;flex:1;min-width:0;min-height:52px;text-align:start;border:0;background:transparent;box-shadow:none;padding:5px 8px}
-.nataiji-professor-mode .compact-class-open b {font-size:16px;overflow-wrap:anywhere}
+.nataiji-professor-mode .prof-students-reference .compact-class {display:block!important;padding:0!important;min-height:0!important;border-radius:14px!important}
+.nataiji-professor-mode .compact-class::before,.nataiji-professor-mode .compact-class::after {content:none!important}
+.nataiji-professor-mode .compact-class-row {display:flex;align-items:stretch}
+.nataiji-professor-mode .compact-class-open {display:grid;align-content:center;gap:2px;flex:1;min-width:0;min-height:54px;text-align:start;border:0;background:transparent;box-shadow:none;padding:5px 12px}
+.nataiji-professor-mode .compact-class-open b {text-align:start;font-size:16px;overflow-wrap:anywhere}
 .nataiji-professor-mode .compact-class-open span {font-size:12px;color:#435e55}
-.nataiji-professor-mode .compact-class-menu {position:relative;flex:none}
-.nataiji-professor-mode .compact-class-menu summary {display:grid;place-items:center;min-width:44px;min-height:44px;font-size:23px;cursor:pointer;list-style:none;border-radius:10px}
-.nataiji-professor-mode .compact-class-menu summary::-webkit-details-marker {display:none}
-.nataiji-professor-mode .compact-class-menu>div {position:absolute;z-index:5;inset-inline-end:0;min-width:185px;padding:4px;background:#fff;border:1px solid #c9e5db;border-radius:10px;box-shadow:0 4px 16px #164c3629}
-.nataiji-professor-mode .compact-class-menu button {display:block;width:100%;min-height:44px;text-align:start;border:0;background:transparent;box-shadow:none}
-.nataiji-professor-mode .compact-class-menu summary:focus-visible {outline:2px solid #087866;outline-offset:-2px}
-.nataiji-professor-mode .compact-classes .prof-sync-status:not([data-state=error]) {display:inline-flex;flex-direction:row;align-items:center;min-height:0;margin:4px 0;padding:2px 8px;gap:6px;border-radius:12px}
-.nataiji-professor-mode .compact-classes .prof-sync-status button {min-height:32px;padding:2px 8px}
-.nataiji-professor-mode .prof-assignment-modal [hidden] {display:none!important}
+.nataiji-professor-mode .compact-class-options {width:44px;flex:none;padding:0;border:0;background:transparent;font-size:23px}
+.nataiji-professor-mode :is(.compact-classes,.compact-roster) .prof-sync-status:not([data-state=error]) {display:inline-flex;flex-direction:row;align-items:center;min-height:0;margin:4px 0;padding:2px 8px;gap:6px;border-radius:12px}
+.nataiji-professor-mode :is(.compact-classes,.compact-roster) .prof-sync-status button {min-height:32px;padding:2px 8px}
+.nataiji-professor-mode .prof-assignment-modal [hidden],
+.nataiji-professor-mode #pv2ManageMembers[hidden] {display:none!important}
+.nataiji-professor-mode .compact-roster-head {display:flex;align-items:center;gap:9px;flex-wrap:wrap;margin:4px 0 8px}
+.nataiji-professor-mode .compact-roster-head h1 {font-size:clamp(19px,5vw,25px);margin:0;overflow-wrap:anywhere}
+.nataiji-professor-mode .compact-roster-head small {color:#435e55;font-size:12px}
+.nataiji-professor-mode .compact-roster-head button {min-height:40px}
+.nataiji-professor-mode .compact-roster-actions {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-block:0 8px}
+.nataiji-professor-mode .compact-roster-actions>button {width:100%;min-height:44px;padding:4px 7px;font-size:13px}
+.nataiji-professor-mode .compact-roster-lock {font-size:12px;margin:0 0 8px;color:#435e55}
+.nataiji-professor-mode .compact-roster-toolbar {display:flex;align-items:center;gap:8px}
+.nataiji-professor-mode .compact-roster-toolbar input {flex:1;min-width:0;min-height:44px;border:1px solid #d7e4df;border-radius:10px;background:white;padding:0 8px;font:inherit;font-size:13px}
+.nataiji-professor-mode .compact-roster-filters {position:relative;flex:none}
+.nataiji-professor-mode .compact-roster-filters summary {display:grid;place-items:center;min-height:44px;padding:4px 8px;border:1px solid #d7e4df;border-radius:10px;background:#fff;cursor:pointer;list-style:none;font-size:12px}
+.nataiji-professor-mode .compact-roster-filters summary::-webkit-details-marker {display:none}
+.nataiji-professor-mode .compact-roster-filters summary:focus-visible {outline:2px solid #087866}
+.nataiji-professor-mode .compact-roster-filters>div {position:absolute;z-index:5;inset-inline-end:0;display:grid;gap:8px;width:min(240px,80vw);padding:10px;border:1px solid #c9e5db;border-radius:10px;background:#fff;box-shadow:0 4px 16px #164c3629}
+.nataiji-professor-mode .compact-roster-filters label {display:grid;gap:3px;font-size:12px}
+.nataiji-professor-mode .compact-roster-filters select {width:100%;min-height:36px}
+.nataiji-professor-mode .compact-roster .prof-student-list {margin-top:8px}
+.nataiji-professor-mode .compact-roster .prof-student-card:not([hidden]) {display:flex!important;align-items:center;gap:5px;flex-wrap:wrap;padding:6px 8px!important;border-radius:12px!important}
+.nataiji-professor-mode .compact-roster .prof-student-card-main {flex:1 1 145px;grid-template-columns:auto minmax(0,1fr)!important;gap:7px!important}
+.nataiji-professor-mode .compact-roster .prof-student-number {width:30px!important;height:30px!important;font-size:13px!important}
+.nataiji-professor-mode .compact-roster .prof-student-actions {display:flex!important;gap:4px!important;margin:0!important;padding:0!important;border:0!important}
+.nataiji-professor-mode .compact-roster .prof-student-actions button {min-height:42px!important;padding:4px 7px!important}
