@@ -1,5 +1,5 @@
 const primaryModel='gemini-3.1-flash-lite';
-const fallbackModel='gemini-2.5-flash';
+const fallbackModel='gemini-3.5-flash-lite';
 const retryable=new Set(['vision_model_unavailable','vision_provider_error','vision_request_invalid','vision_quota','vision_busy','vision_timeout']);
 const canRetry=err=>retryable.has(err.message);
 const geminiBase='https://generativelanguage.googleapis.com/v1beta/models';
@@ -35,8 +35,10 @@ export async function recognizeStudentDocument(image,{env=process.env,fetchImpl=
 }
 
 function modelPriority(model){
- if(/preview|experimental|exp-/i.test(model))return 2;
- return /latest$/.test(model)?1:0;
+ if(/preview|experimental|exp-/i.test(model))return 4;
+ if(/^gemini-3\.5-flash(?:$|-)/.test(model))return 0;
+ if(/-flash-lite(?:$|-)/.test(model))return 1;
+ return /latest$/.test(model)?3:2;
 }
 async function recognizeWithProvider(image,{apiKey,model,timeout,fetchImpl,mode}){
  if(typeof image!=='string'||image.length>2800000||!/^data:image\/(jpeg|png);base64,[A-Za-z0-9+/]+={0,2}$/.test(image))throw Object.assign(new Error('invalid_image'),{status:400});
