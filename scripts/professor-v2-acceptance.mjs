@@ -221,6 +221,7 @@ try{
  await page.locator('#pv2ReportBulletins').click();
  await page.locator('[data-report-student]').first().click();
  check('own final-term bulletin is limited to the professor’s two subjects',await page.locator('.secondary-bulletin-table tbody>tr').count()===2&&await page.locator('.secondary-bulletin-table .historical-term-head').count()===2);
+ check('final-term preview includes the same annual summary as the printable report',(await page.locator('.prof-final-term-preview .official-bulletin-summary').innerText()).includes('المعدل العام السنوي'));
  await page.locator('.professor-x').click();
 
  const unsharedCollective=await page.evaluate(async()=>{const p=await fetch('/api/professor/profile');const j=await p.json();const id=j.profile.classes[0].id;const r=await fetch('/api/professor/classes/'+encodeURIComponent(id)+'/results?term=1');return{status:r.status,body:await r.json()}});
