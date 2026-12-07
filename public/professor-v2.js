@@ -483,12 +483,12 @@ function renderClasses(){
   const l=linkFor(c.id),subs=assignmentsForClass(c.id),studentCount=(c.students||[]).length,teacherCount=l?.memberCount||1;
   const subjectTags=subs.map(a=>`<span class="prof-student-subject-chip"><i>${esc(iconFor(a.subject))}</i><b>${esc(profSubject(a.subject))}</b><small>${tr('معامل','Coef.')} ${coefficientOf(a)}</small></span>`).join('')||`<span class="prof-student-subject-chip muted">${tr('لا توجد مادة مرتبطة بعد','Aucune matière liée')}</span>`;
   return `<article class="prof-class-card prof-student-class-card">
-   <header class="prof-student-class-head">
+   <header class="prof-student-class-head" style="display:flex;gap:8px;padding:0;border:0;background:transparent">
     <span class="prof-class-avatar">${professorMoreIcon('students')}</span>
-    <div class="prof-student-class-title"><h3>${esc(classDisplayName(c))}</h3><p><span>${studentCount} ${tr('تلميذ','élève(s)')}</span><i>•</i><span>${subs.length} ${tr('مواد','matière(s)')}</span></p></div>
+    <div class="prof-student-class-title" role="button" tabindex="0" data-manage-class="${esc(c.id)}" style="flex:1;cursor:pointer"><h3>${esc(classDisplayName(c))}</h3><p><span>${studentCount} ${tr('تلميذ','élève(s)')}</span><i>•</i><span>${subs.length} ${tr('مواد','matière(s)')}</span></p></div>
     <button class="prof-student-class-arrow" data-manage-class="${esc(c.id)}" aria-label="${tr('فتح القسم','Ouvrir la classe')}">›</button>
    </header>
-   <div class="prof-class-tags prof-student-subject-tags">${subjectTags}</div>
+   <details class="prof-student-options"><summary style="cursor:pointer;padding:6px">${tr("⋮ خيارات القسم","⋮ Options de classe")}</summary><div class="prof-class-tags prof-student-subject-tags">${subjectTags}</div>
    <div class="prof-class-link-state prof-student-link-state">
     <span class="prof-student-link-icon">${professorMoreIcon(l?'students':'link')}</span>
     <div>${l?`<span class="linked">${tr('قسم جماعي','Classe collective')}</span><small>${professorCount(teacherCount)}</small>`:`<span>${tr('قسم خاص بحسابك','Classe privée')}</span><small>${tr('يمكنك إنشاء رمز جماعي لربط أساتذة هذا القسم','Vous pouvez créer un code collectif pour relier les professeurs de cette classe')}</small>`}</div>
@@ -496,12 +496,12 @@ function renderClasses(){
    <footer class="prof-student-class-actions">
     <button class="primary" data-manage-class="${esc(c.id)}">${professorMoreIcon('students')}<span>${tr('إدارة التلاميذ','Gérer les élèves')}</span></button>
     <button data-share-class="${esc(c.id)}">${professorMoreIcon('link')}<span>${l?tr('الرمز الجماعي','Code collectif'):tr('إنشاء رمز جماعي','Créer un code collectif')}</span></button>
-   </footer>
+   </footer></details>
   </article>`
  }).join('');
  el.innerHTML=`<div class="professor-shell prof-students-reference">${topbar(tr('التلاميذ','Élèves'),tr('إدارة قوائم الأقسام والربط','Listes de classes et liaison'))}
   <section class="prof-page-head prof-students-head">
-   <div class="prof-students-head-copy"><span class="prof-students-head-icon">${professorMoreIcon('students')}</span><div><h1>${tr('التلاميذ','Élèves')}</h1><p>${tr('اختر القسم لإضافة التلاميذ أو حذفهم. القائمة نفسها تُستخدم في جميع مواد ذلك القسم.','Choisissez une classe pour ajouter ou retirer des élèves. La même liste sert à toutes les matières de la classe.')}</p></div></div>
+   <div class="prof-students-head-copy"><span class="prof-students-head-icon">${professorMoreIcon('students')}</span><div><h1>${tr('التلاميذ','Élèves')}</h1><p>${tr('اختر قسمًا لإدارة تلاميذه.','Choisissez une classe pour gérer ses élèves.')}</p></div></div>
    <div class="prof-students-head-actions"><button id="profClassJoin">${professorMoreIcon('link')}<span>${tr('الانضمام برمز القسم','Rejoindre avec un code')}</span></button><button class="primary" id="profClassAddSubject"><span class="plus">+</span><span>${tr('قسم جديد مع مادة','Nouvelle classe + matière')}</span></button></div>
   </section>
   <section class="prof-class-grid prof-students-class-grid">${cards||`<div class="professor-empty"><div>${professorMoreIcon('students')}</div><h3>${tr('لا توجد أقسام بعد','Aucune classe')}</h3><p>${tr('أنشئ القسم مع أول مادة من تبويب الدرجات، أو انضم إلى قسم جماعي بالرمز.','Créez la classe avec sa première matière depuis Notes, ou rejoignez une classe collective avec son code.')}</p><button class="primary" id="profStudentsCreate">${tr('اذهب إلى الدرجات','Aller aux notes')}</button></div>`}</section>
@@ -511,7 +511,7 @@ function renderClasses(){
  q('#profClassAddSubject',el).onclick=openAssignment;
  q('#profClassJoin',el).onclick=openJoinClass;
  q('#profStudentsCreate',el)?.addEventListener('click',()=>{currentView='grades';renderGrades()});
- qa('[data-manage-class]',el).forEach(b=>b.onclick=()=>openClass(b.dataset.manageClass));
+ qa('[data-manage-class]',el).forEach(b=>{b.onclick=()=>openClass(b.dataset.manageClass);if(b.tagName!=='BUTTON')b.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();b.click()}}});
  qa('[data-share-class]',el).forEach(b=>b.onclick=()=>shareClass(b.dataset.shareClass))
 }
 function professorMoreIcon(name){
