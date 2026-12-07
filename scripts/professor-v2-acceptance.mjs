@@ -372,7 +372,9 @@ try{
  const orderedSubjects=sharedData.subjects.map(s=>s.subjectKey);
  check('shared results include both professors in curriculum order',JSON.stringify(orderedSubjects)===JSON.stringify(['islamic','arabic','french','english','history_geo','civic','math','natural_sciences','physical_sciences','technology_informatics','eps']),JSON.stringify(orderedSubjects));
  check('shared general average uses subject coefficients',Math.abs(sharedData.students[0].general-145/28)<0.00001&&resultsText.includes((145/28).toFixed(2)),resultsText);
- check('report uses the complete official coefficient total',sharedData.officialCoefficientTotal===28&&sharedData.curriculumComplete===true&&await page.locator('.stat-subjects strong').innerText()==='11',String(sharedData.officialCoefficientTotal));
+ await page.locator('#pv2ReportStats').click();
+ check('report uses the complete official coefficient total',sharedData.officialCoefficientTotal===28&&sharedData.curriculumComplete===true&&await page.locator('.report-mode-completion li').count()===11,String(sharedData.officialCoefficientTotal));
+ await page.locator('.professor-x').click();
  await storeScreenshot('03-teacher-reports-ar');
  check('collective results expose official student bulletin printing',await page.locator('#pv2PrintAllStudents').count()===1);
  const studentPrint=await capturePrint('#pv2PrintAllStudents');
