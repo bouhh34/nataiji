@@ -258,7 +258,7 @@ function updateSyncStatus(){
   const offline=navigator.onLine===false||window.__nataijiOfflineActive;
   banner.dataset.state=syncError||unavailable?'error':count||offline?'pending':'saved';
   q('[data-sync-text]',banner).textContent=banner.dataset.state==='error'?text:
-   count?tr(count+' بانتظار المزامنة',count+' à synchroniser'):
+   count?tr('محفوظ محليًا · '+count+' للمزامنة','Enregistré ici · '+count+' à synchroniser'):
    offline?tr('دون اتصال','Hors connexion'):tr('✓ محفوظ','✓ Enregistré');
   banner.title=text;
   q('#profSyncRetry',banner).hidden=!count;
