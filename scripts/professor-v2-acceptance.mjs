@@ -283,9 +283,10 @@ try{
  const cardText=await page.locator('.prof-class-card').first().innerText();
  check('joined class card shows the name without collaboration details',cardText.includes('2AS-A')&&!/أستاذان|2\s+أساتذة|2\s+professeurs/.test(cardText),cardText);
  await page.locator('[data-class-options]').first().click();
- await page.locator('#profManageClassSettings').click();
- const settingsText=await page.locator('.professor-modal').innerText();
- check('second professor joins same class',settingsText.includes('2AS-A')&&/أستاذان|2\s+أساتذة|2\s+professeurs/.test(settingsText),settingsText);
+ check('shared member sees separate participants and leave actions with no mode change',await page.locator('#pv2ManageMembers').isVisible()&&await page.locator('#profLeaveClass').isVisible()&&await page.locator('#profManageClassSettings').count()===0);
+ await page.locator('#pv2ManageMembers').click();
+ await page.locator('.prof-member-row').nth(1).waitFor();
+ check('second professor joins same class and participants view has no leave action',await page.locator('.prof-member-row').count()===2&&await page.locator('#profLeaveClass').count()===0);
  await page.locator('.professor-x').click();
 
  await page.locator('[data-prof-nav="students"]').click();
@@ -454,11 +455,13 @@ try{
  await page.locator('#pv2BackClasses').click();
  const compactCard=list.locator('.compact-class').filter({hasText:'2AS-Compact QA'});
  await compactCard.locator('[data-class-options]').click();
- check('card options select the right class in More',(await page.locator('#profManageClassSelect option:checked').innerText()).includes('2AS-Compact QA')&&await page.locator('[data-prof-nav="more"].on').count()===1);
+ check('card opens selected class details without a picker',(await page.locator('#profManageDetails').innerText()).includes('2AS-Compact QA')&&(await page.locator('#profManageMode').innerText()).includes('0 élève')&&await page.locator('#profManageClassSelect').count()===0);
+ check('private class offers share and change mode only',await page.locator('#pv2ShareClass').isVisible()&&await page.locator('#profManageClassSettings').isVisible()&&await page.locator('#pv2ManageMembers,#profLeaveClass').count()===0);
  await page.locator('#profManageClassSettings').click();
  await page.locator('#pv2RenameClass').fill('2AS-Renamed QA');
  await page.locator('#pv2SaveClassName').click();
  await page.locator('.professor-modal').waitFor({state:'detached'});
+ await page.locator('[data-prof-nav="more"]').click();
  await page.locator('#profMoreClasses').click();
  check('private class settings save a new name from More',(await page.locator('#profManageClassSelect').innerText()).includes('2AS-Renamed QA'));
  await page.locator('.professor-x').click();
