@@ -12,7 +12,7 @@ test('all application entrypoint scripts download without blocking the HTML pars
  assert.ok(scripts.length>=35);
  assert.ok(scripts.every(attributes=>/\bdefer\b/.test(attributes)));
  const names=scripts.map(attributes=>attributes.match(/src="([^"]+)"/)?.[1]);
- for(const [first,second] of [['/app.js?v=54','/auth-access-v2.js?v=56'],['/grade-journal.js?v=1','/professor-v2.js?v=94'],['/auth-access-v2.js?v=56','/luxury-ui-v1.js?v=6']]){
+ for(const [first,second] of [['/app.js?v=54','/auth-access-v2.js?v=56'],['/grade-journal.js?v=1','/professor-v2.js?v=95'],['/auth-access-v2.js?v=56','/luxury-ui-v1.js?v=6']]){
   assert.ok(names.indexOf(first)>=0&&names.indexOf(second)>names.indexOf(first),first+' should precede '+second);
  }
  const cacheAssets=JSON.parse(sw.match(/const ASSETS = ([\s\S]*?);/)[1]);
@@ -106,15 +106,13 @@ test('session and login downloads receive preload priority with unchanged execut
  assert.ok(positions[0]<positions[1]&&positions[1]<positions[2]);
 });
 
-test('professor add-student action is a clear full-width mobile primary button, scoped by mode',()=>{
+test('professor add-student action sits alongside import on mobile and remains permission gated',()=>{
  const css=read('professor-v2.css'),professor=read('professor-v2.js');
- assert.match(css,/\.nataiji-professor-mode #pv2AddStudent\.prof-add-student/);
- assert.match(css,/flex:1 1 100%!important/);
- assert.match(css,/min-height:59px!important/);
- assert.match(css,/focus-visible/);
- assert.match(professor,/canManageRoster\?\x60/);
- assert.match(professor,/id="pv2AddStudent"/);
- assert.match(professor,/if\(canManageRoster\)\{q\('#pv2AddStudent',el\)\.onclick=/);
- assert.match(html,/professor-v2\.css\?v=52/);
- assert.match(sw,/professor-v2\.css\?v=52/);
+ assert.match(css,/\.compact-roster-actions\s*\{[^}]*grid-template-columns:repeat\(2,minmax\(0,1fr\)\)/);
+ assert.match(css,/\.compact-roster-actions>button\s*\{[^}]*min-height:44px/);
+ assert.match(professor,/canManageRoster\?\x60<div class="compact-roster-actions"/);
+ assert.match(professor,/id="pv2AddStudent"[\s\S]*?id="pv2ImportStudents"/);
+ assert.match(professor,/if\(canManageRoster\)\{\s*q\('#pv2AddStudent',el\)\.onclick=/);
+ assert.match(html,/professor-v2\.css\?v=53/);
+ assert.match(sw,/professor-v2\.css\?v=53/);
 });

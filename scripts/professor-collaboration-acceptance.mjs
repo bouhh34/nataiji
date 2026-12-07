@@ -71,7 +71,7 @@ try{
  const memberContext=await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true});
  await memberContext.addCookies([{name:'nataiji_session',value:outsider.getCookie().slice('nataiji_session='.length),url:base}]);
  const memberPage=await memberContext.newPage();await memberPage.goto(base,{waitUntil:'domcontentloaded'});await memberPage.locator('[data-prof-nav="students"]').waitFor();await memberPage.locator('[data-prof-nav="students"]').click();
- await memberPage.locator('[data-manage-class]').first().click();await memberPage.locator('#pv2ManageMembers').click();await memberPage.locator('#profLeaveClass').waitFor();
+ await memberPage.locator('[data-prof-nav="more"]').click();await memberPage.locator('#profMoreClasses').click();await memberPage.locator('#pv2ManageMembers').click();await memberPage.locator('#profLeaveClass').waitFor();
  assert.ok((await memberPage.locator('.prof-member-row').allTextContents()).some(s=>s.includes('مسؤول القسم')));
  await memberPage.screenshot({path:'artifacts/play/professor-members-mobile.png'});
  console.log('Mobile collaboration controls passed: archive/restore, preserved grades, direct subject selection, current term, participant roles and bottom navigation clearance.');

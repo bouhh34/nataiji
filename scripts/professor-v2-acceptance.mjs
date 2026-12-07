@@ -122,17 +122,44 @@ try{
  await page.locator('#pv2StudentSave').click();
  await page.locator('.prof-student-row').waitFor({state:'visible',timeout:8000});
  check('class student is saved',await page.locator('.prof-student-row').count()===1);
+ check('only student tools are rendered in the roster',await page.locator('#pv2ManageMembers,#pv2ShareClass,#pv2ManageSubjects,.prof-shared-banner').count()===0);
+ for(const width of [320,360,390,430]){
+  await page.setViewportSize({width,height:640});
+  const fit=await page.locator('.prof-student-row').first().evaluate(row=>{
+   const nav=document.querySelector('.professor-nav');
+   const add=document.querySelector('#pv2AddStudent').getBoundingClientRect(),imp=document.querySelector('#pv2ImportStudents').getBoundingClientRect();
+   return row.getBoundingClientRect().bottom<nav.getBoundingClientRect().top&&Math.abs(add.top-imp.top)<2;
+  });
+  check('first student fits above navigation and actions share a row at '+width+'px',fit);
+ }
+ await page.setViewportSize({width:390,height:844});
+ await page.locator('#profStudentSearch').fill('NNS-001');
+ check('NNS search finds the pupil',await page.locator('.prof-student-row:visible').count()===1);
+ await page.locator('.compact-roster-filters summary').click();
+ await page.locator('#profStudentSort').selectOption('name');
+ await page.locator('#profStudentSexFilter').selectOption('male');
+ check('gender filter excludes mismatching pupils',await page.locator('.prof-student-row:visible').count()===0&&await page.locator('#profRosterEmpty').isVisible());
+ await page.locator('#profStudentSexFilter').selectOption('female');
+ check('gender filter restores matching pupils',await page.locator('.prof-student-row:visible').count()===1);
+ await page.locator('.compact-roster-filters summary').click();
+ await page.locator('#profStudentSearch').fill('');
  const savedStudent=await page.evaluate(async()=>{const r=await fetch('/api/professor/profile');const j=await r.json();return j.profile?.classes?.[0]?.students?.[0]||null});
  check('extended professor student fields persist on server',savedStudent?.nameFr==='Mohamed Salem'&&savedStudent?.nns==='NNS-001'&&savedStudent?.callNumber===1&&savedStudent?.sex==='female'&&savedStudent?.birthDate==='2010-05-03',JSON.stringify(savedStudent));
 
- // One professor can own multiple subjects in the same class without duplicating the roster.
- await page.locator('#pv2AddClassSubject').click();
+ // Add and switch subjects from Notes while keeping one student roster.
+ await page.locator('[data-prof-nav="grades"]').click();
+ await page.locator('#pv2ManageSubjects').click();
+ await page.locator('#pv2ManageAddSubject').click();
  await page.locator('#pv2Subject').selectOption('french');
  check('second subject in same class gets official coefficient',await page.locator('#pv2Coefficient').inputValue()==='4'&&await page.locator('#pv2Coefficient').getAttribute('readonly')!==null);
  await page.locator('#pv2SaveAssignment').click();
- await page.locator('[data-class-grade]').nth(1).waitFor({state:'visible',timeout:8000});
- check('same professor can own two subjects in one class',await page.locator('[data-class-grade]').count()===2);
+ await page.locator('#pv2GradeSubjectSelect option:not([value="__add_subject__"])').nth(1).waitFor({state:'attached'});
+ check('same professor can own two subjects in one class',await page.locator('#pv2GradeSubjectSelect option:not([value="__add_subject__"])').count()===2);
+ await page.locator('[data-prof-nav="students"]').click();
+ await page.locator('[data-manage-class]').first().click();
  check('same class keeps one shared roster for both own subjects',await page.locator('.prof-student-row').count()===1);
+ await page.locator('[data-prof-nav="grades"]').click();
+ await page.locator('#pv2ManageSubjects').click();
  await page.locator('[data-class-grade]').filter({hasText:'اللغة الفرنسية'}).click();
  check('grade screen exposes direct switch between same-class subjects',await page.locator('#pv2GradeSubjectSelect option:not([value="__add_subject__"])').count()===2);
  let frenchTests=page.locator('[data-test-index]');
@@ -169,15 +196,16 @@ try{
  await page.locator('.professor-x').click();
  const unsharedCollective=await page.evaluate(async()=>{const p=await fetch('/api/professor/profile');const j=await p.json();const id=j.profile.classes[0].id;const r=await fetch('/api/professor/classes/'+encodeURIComponent(id)+'/results?term=1');return{status:r.status,body:await r.json()}});
  check('individual professor cannot open collective student bulletins before sharing',unsharedCollective.status===409&&unsharedCollective.body?.error==='collective_mode_required',JSON.stringify(unsharedCollective));
- await page.locator('#pv2BackGrade').click();
- await page.locator('[data-prof-nav="students"]').click();
- await page.locator('[data-manage-class]').first().click();
+ await page.locator('[data-prof-nav="more"]').click();
+ await page.locator('#profMoreClasses').click();
  await page.locator('#pv2ShareClass').click();
  await page.locator('.prof-class-code').waitFor({state:'visible',timeout:8000});
  const code=(await page.locator('.prof-class-code').innerText()).trim();
  check('shared class code has strong expected format',/^CL-[A-F0-9]{32}$/.test(code),code);
  await page.locator('.professor-x').click();
 
+ await page.locator('[data-prof-nav="grades"]').click();
+ await page.locator('#pv2ManageSubjects').click();
  await page.locator('[data-class-grade]').filter({hasText:'الرياضيات'}).click();
  let delayedGradePut=false;
  await page.route('**/api/professor/assignments/*/grades',async route=>{
@@ -228,12 +256,13 @@ try{
  await page.locator('.prof-class-card').waitFor({state:'visible',timeout:10000});
  const cardText=await page.locator('.prof-class-card').first().innerText();
  check('joined class card shows the name without collaboration details',cardText.includes('2AS-A')&&!/أستاذان|2\s+أساتذة|2\s+professeurs/.test(cardText),cardText);
- await page.locator('.compact-class-menu summary').first().click();
- await page.locator('[data-class-settings]').first().click();
+ await page.locator('[data-class-options]').first().click();
+ await page.locator('#profManageClassSettings').click();
  const settingsText=await page.locator('.professor-modal').innerText();
  check('second professor joins same class',settingsText.includes('2AS-A')&&/أستاذان|2\s+أساتذة|2\s+professeurs/.test(settingsText),settingsText);
  await page.locator('.professor-x').click();
 
+ await page.locator('[data-prof-nav="students"]').click();
  await page.locator('[data-manage-class]').first().click();
  check('shared roster is visible to second professor',await page.locator('.prof-student-row').count()===1,await page.locator('.prof-student-row').first().innerText());
  const joinedStudent=await page.evaluate(async()=>{const r=await fetch('/api/professor/profile');const j=await r.json();return j.profile?.classes?.[0]?.students?.[0]||null});
@@ -250,7 +279,8 @@ try{
  });
  check('server keeps shared roster under code creator control',rosterGuard.status===200&&rosterGuard.count===1&&rosterGuard.blocked,JSON.stringify(rosterGuard));
 
- await page.locator('#pv2AddClassSubject').click();
+ await page.locator('[data-prof-nav="grades"]').click();
+ await page.locator('#pv2EmptySubject').click();
  await page.locator('#pv2Subject').selectOption('math');
  await page.locator('#pv2SaveAssignment').click();
  await page.waitForTimeout(250);
@@ -258,15 +288,14 @@ try{
  await page.locator('#pv2Subject').selectOption('physical_sciences');
  check('physical sciences coefficient is official and automatic',await page.locator('#pv2Coefficient').inputValue()==='1'&&await page.locator('#pv2Coefficient').getAttribute('readonly')!==null);
  await page.locator('#pv2SaveAssignment').click();
- await page.locator('[data-class-grade]').waitFor({state:'visible',timeout:8000});
- check('second professor can add private subject to shared class',(await page.locator('[data-class-grade]').innerText()).includes('الفيزياء والكيمياء'));
+ await page.locator('#pv2GradeSubjectSelect').waitFor({state:'visible',timeout:8000});
+ check('second professor can add private subject to shared class',(await page.locator('#pv2GradeSubjectSelect').innerText()).includes('الفيزياء والكيمياء'));
  const zeroCollective=await page.evaluate(async()=>{const p=await fetch('/api/professor/profile');const j=await p.json();const id=j.profile.classes.find(c=>c.sharedClassId)?.id;const r=await fetch('/api/professor/classes/'+encodeURIComponent(id)+'/results?term=1');return{status:r.status,body:await r.json()}});
  const zeroPhysicsIndex=zeroCollective.body?.subjects?.findIndex(s=>s.subjectKey==='physical_sciences'||String(s.subject||'').includes('الفيزياء والكيمياء'));
  const zeroPhysicsResult=zeroPhysicsIndex>=0?zeroCollective.body?.students?.[0]?.subjectResults?.[zeroPhysicsIndex]:null;
  check('linked subject with no grades remains in collective results as zero',zeroCollective.status===200&&zeroPhysicsIndex>=0&&zeroPhysicsResult?.average===0&&zeroPhysicsResult?.weighted===0,JSON.stringify(zeroCollective.body));
  check('collective average includes the zero-valued linked subject',Math.abs(Number(zeroCollective.body?.students?.[0]?.general)-129/28)<0.001,String(zeroCollective.body?.students?.[0]?.general));
 
- await page.locator('[data-class-grade]').click();
  let physicsTests=page.locator('[data-test-index]');
  await physicsTests.first().fill('14');
  await page.locator('[data-exam]').fill('18');
@@ -302,9 +331,8 @@ try{
 
  await page.reload({waitUntil:'domcontentloaded'});
  await page.locator('.prof-reference-hero').waitFor({state:'visible',timeout:12000});
- await page.locator('[data-prof-nav="students"]').click();
- await page.locator('[data-manage-class]').first().click();
- await page.locator('[data-class-grade]').click();
+ await page.locator('[data-prof-nav="grades"]').click();
+ await page.locator('#pv2GradeSubjectSelect').waitFor();
  check('professor grades persist after reload',(await page.locator('[data-avg]').first().innerText()).trim()==='16.00/20');
  const reloadedCoefficient=await page.evaluate(async()=>{const r=await fetch('/api/professor/profile');const j=await r.json();return j.profile?.assignments?.find(a=>a.subjectKey==='physical_sciences')?.coefficient});
  check('official coefficient persists after reload',Number(reloadedCoefficient)===1,String(reloadedCoefficient));
@@ -391,11 +419,15 @@ try{
  check('new empty class opens directly to roster with student import',await page.locator('#pv2ImportStudents').isVisible());
  await page.locator('#pv2BackClasses').click();
  const compactCard=list.locator('.compact-class').filter({hasText:'2AS-Compact QA'});
- await compactCard.locator('summary').click();
- await compactCard.locator('[data-class-subjects]').click();
- await page.locator('#pv2ManageAddSubject').waitFor();
+ await compactCard.locator('[data-class-options]').click();
+ check('card options select the right class in More',(await page.locator('#profManageClassSelect option:checked').innerText()).includes('2AS-Compact QA')&&await page.locator('[data-prof-nav="more"].on').count()===1);
+ await page.locator('#profManageClassSettings').click();
+ await page.locator('#pv2RenameClass').fill('2AS-Renamed QA');
+ await page.locator('#pv2SaveClassName').click();
+ await page.locator('.professor-modal').waitFor({state:'detached'});
+ await page.locator('#profMoreClasses').click();
+ check('private class settings save a new name from More',(await page.locator('#profManageClassSelect').innerText()).includes('2AS-Renamed QA'));
  await page.locator('.professor-x').click();
- await page.locator('[data-prof-nav="more"]').click();
  check('institution linking is accessible in More',await page.locator('#profMoreInstitution').isVisible());
  await page.evaluate(async()=>{await navigator.serviceWorker.ready;navigator.serviceWorker.dispatchEvent(new Event('controllerchange'));navigator.serviceWorker.dispatchEvent(new Event('controllerchange'))});
  const update=page.locator('#nataijiUpdateNotice');

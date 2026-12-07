@@ -72,7 +72,7 @@ const firstTable=view.buildProfessorBulletin({term:1,subjects:[subject]},{subjec
 assert.doesNotMatch(firstTable,/historical-term-head/,'T1 keeps its original columns');
 const index=readFileSync(new URL('../public/index.html',import.meta.url),'utf8');
 const sw=readFileSync(new URL('../public/sw.js',import.meta.url),'utf8');
-for(const asset of ['/annual-results-v1.js?v=24','/two-students-a4-v1.js?v=19','/professor-v2.js?v=94']){
+for(const asset of ['/annual-results-v1.js?v=24','/two-students-a4-v1.js?v=19','/professor-v2.js?v=95']){
   assert.ok(index.includes(asset)&&sw.includes(asset),'matching online/offline assets: '+asset);
 }
 
