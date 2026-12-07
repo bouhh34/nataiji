@@ -456,6 +456,18 @@ try{
  check('private class settings save a new name from More',(await page.locator('#profManageClassSelect').innerText()).includes('2AS-Renamed QA'));
  await page.locator('.professor-x').click();
  check('institution linking is accessible in More',await page.locator('#profMoreInstitution').isVisible());
+ await page.locator('[data-prof-nav="grades"]').click();
+ const newClassId=await page.locator('#pv2GradeClassSelect option').filter({hasText:'2AS-Renamed QA'}).getAttribute('value');
+ await page.locator('#pv2GradeClassSelect').selectOption(newClassId);
+ await page.locator('#pv2AddCurriculum').click();
+ await page.locator('#pv2GradeSubjectSelect').waitFor();
+ check('bulk registration adds all eleven official 2AS subjects',await page.locator('#pv2GradeSubjectSelect option:not([value="__add_subject__"])').count()===11);
+ const repeatedBulk=await page.evaluate(async id=>{
+  const result=await fetch('/api/professor/classes/'+encodeURIComponent(id)+'/official-subjects',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
+  return result.json();
+ },newClassId);
+ check('bulk registration is idempotent',repeatedBulk.ok===true&&repeatedBulk.added===0);
+ await page.locator('[data-prof-nav="more"]').click();
  await page.evaluate(async()=>{await navigator.serviceWorker.ready;navigator.serviceWorker.dispatchEvent(new Event('controllerchange'));navigator.serviceWorker.dispatchEvent(new Event('controllerchange'))});
  const update=page.locator('#nataijiUpdateNotice');
  check('update prompt is written only in French',await update.getAttribute('lang')==='fr'&&!/[\u0600-\u06ff]/u.test(await update.innerText()));

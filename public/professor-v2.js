@@ -558,16 +558,19 @@ function openClassSubjects(id){
 }
 async function addOfficialCurriculum(cls,button,onDone){
  if(!cls||classManagementMode(cls)!=='individual')return;
- const known=new Set(profile.assignments.filter(a=>a.classId===cls.id).map(a=>normalizedSubjectKey(a.subjectKey||a.subject)));
- const additions=catalogSubjects(cls.levelCode||inferredLevelCode(cls.name),cls.branchCode).filter(x=>x.official&&!known.has(x.key))
-  .map(x=>({id:uid(),classId:cls.id,subject:x.ar,subjectKey:x.key,coefficient:x.coefficient,coefficientSource:'official'}));
- if(!additions.length){toast(tr('لا توجد مواد معتمدة جديدة لإضافتها.','Aucune nouvelle matière officielle à ajouter.'));return}
- if(profile.assignments.length+additions.length>160){toast(tr('بلغت الحد المسموح للمواد.','Le nombre maximal de matières est atteint.'));return}
- button.disabled=true;profile.assignments.push(...additions);
- try{await saveProfile();onDone()}catch{
-  const ids=new Set(additions.map(a=>a.id));profile.assignments=profile.assignments.filter(a=>!ids.has(a.id));
-  toast(tr('تعذر حفظ المواد.','Impossible d’enregistrer les matières.'));button.disabled=false;
- }
+ button.disabled=true;
+ try{
+  if(!await flushGradeAutosave())throw Error('drafts_pending');
+  const result=await api('/api/professor/classes/'+encodeURIComponent(cls.id)+'/official-subjects',{method:'POST',body:'{}'});
+  await refreshProfile();
+  if(result.added)onDone();
+  else toast(tr('لا توجد مواد معتمدة جديدة لإضافتها.','Aucune nouvelle matière officielle à ajouter.'));
+ }catch(e){
+  const message=e.code==='professor_assignment_limit'?tr('بلغت الحد المسموح للمواد.','Le nombre maximal de matières est atteint.'):
+   e.code==='professor_curriculum_required'?tr('حدد المستوى والشعبة أولًا.','Renseignez le niveau et la filière.'):
+   tr('تعذر حفظ المواد.','Impossible d’enregistrer les matières.');
+  toast(message);
+ }finally{button.disabled=false}
 }
 function openClassSettings(id){
  const cls=classById(id);if(!cls)return;

@@ -670,6 +670,38 @@ app.put('/api/professor/assignments/:assignmentId/students/:studentId/grades',au
   res.json({ok:true,verified:true,assignmentId,studentId,term,record:rec,savedAt:verify.rows[0]?.updated_at||new Date().toISOString()})
  }catch(e){try{await client.query('ROLLBACK')}catch{}throw e}finally{client.release()}
 });
+app.post('/api/professor/classes/:localClassId/official-subjects',auth,professorSpaceActor,async(req,res)=>{
+ if(req.user.role!=='professor')return res.status(403).json({error:'forbidden'});
+ if(!pool)return res.status(503).json({error:'durable_storage_required'});
+ const client=await pool.connect();
+ try{
+  await client.query('BEGIN');
+  const locked=await client.query('SELECT data FROM nataiji_professor_profiles WHERE user_id=$1 FOR UPDATE',[req.user.id]);
+  const profile=cleanProfessorProfile(locked.rows[0]?.data||{}),cls=profile.classes.find(c=>c.id===req.params.localClassId);
+  if(!cls){await client.query('ROLLBACK');return res.status(404).json({error:'professor_class_not_found'})}
+  if(cls.sharedClassId||cls.managementMode!=='individual'){
+   await client.query('ROLLBACK');return res.status(409).json({error:'individual_mode_required'});
+  }
+  const level=professorCatalog().levels.find(x=>x.code===cls.levelCode);
+  const branch=level?.branches?.find(x=>x.code===cls.branchCode);
+  const curriculum=level?.branches?.length?branch?.subjects:level?.subjects;
+  if(!curriculum?.length){await client.query('ROLLBACK');return res.status(409).json({error:'professor_curriculum_required'})}
+  const existing=new Set(profile.assignments.filter(a=>a.classId===cls.id).map(a=>a.subjectKey));
+  if(existing.has('technology')||existing.has('informatics'))existing.add('technology_informatics');
+  const additions=curriculum.filter(x=>x.official&&!existing.has(x.key)).map(x=>({
+   id:crypto.randomUUID(),classId:cls.id,subject:x.ar,subjectKey:x.key,coefficient:x.coefficient,coefficientSource:'official'
+  }));
+  if(profile.assignments.length+additions.length>160){
+   await client.query('ROLLBACK');return res.status(409).json({error:'professor_assignment_limit'});
+  }
+  if(additions.length){
+   await archiveProfessorProfileVersion(req.user.id,client,'before-add-official-subjects',profile);
+   profile.assignments.push(...additions);
+   await client.query('UPDATE nataiji_professor_profiles SET data=$2::jsonb,updated_at=now() WHERE user_id=$1',[req.user.id,JSON.stringify(profile)]);
+  }
+  await client.query('COMMIT');res.json({ok:true,added:additions.length});
+ }catch(e){await client.query('ROLLBACK');throw e}finally{client.release()}
+});
 app.get('/api/professor/classes/:localClassId/results',auth,professorSpaceActor,async(req,res)=>{
  if(req.user.role!=='professor')return res.status(403).json({error:'forbidden'});if(!pool)return res.status(503).json({error:'durable_storage_required'});
  const localClassId=String(req.params.localClassId||''),profile=await loadProfessorProfile(req.user.id),local=profile.classes.find(x=>String(x.id)===localClassId);
