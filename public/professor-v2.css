@@ -7759,3 +7759,18 @@ html.nataiji-professor-mode #profSyncStatus button {min-height:32px;padding:2px 
 .nataiji-professor-mode .prof-final-term-preview .official-bulletin-summary :is(.dual-ar,.dual-fr) {display:block}
 .nataiji-professor-mode .prof-final-term-preview .student-info {display:grid;gap:4px;margin-block:6px;font-size:12px}
 .nataiji-professor-mode .prof-final-term-preview .student-info .dual-info {display:flex;justify-content:space-between;gap:5px}
+
+.nataiji-professor-mode .prof-more-compact h1{font-size:24px;margin:5px 0 10px}
+.nataiji-professor-mode .prof-more-group{margin-block:0 10px}
+.nataiji-professor-mode .prof-more-group h2{font-size:13px;color:#405f54;margin:0 3px 5px}
+.nataiji-professor-mode .prof-more-group>div{border:1px solid #dae7e1;border-radius:11px;overflow:hidden;background:#fff}
+.nataiji-professor-mode .prof-more-compact .prof-more-compact-row{display:grid;grid-template-columns:20px minmax(0,1fr) 14px;align-items:center;gap:9px;width:100%;min-height:44px;padding:5px 10px;border:0;border-radius:0;box-shadow:none;background:#fff;color:#163e32;text-align:start;font-size:13px}
+.nataiji-professor-mode .prof-more-compact-row+.prof-more-compact-row{border-top:1px solid #e8efeb}
+.nataiji-professor-mode .prof-more-compact-row svg{width:18px;height:18px;color:#11785e}
+.nataiji-professor-mode .prof-more-compact-row:focus-visible{outline:2px solid #11785e;outline-offset:-2px}
+.nataiji-professor-mode .prof-more-compact-arrow{font-size:16px;color:#4c6d61;text-align:end}
+.nataiji-professor-mode .prof-more-compact #profMoreLogout{border:1px solid #e7d8d7;border-radius:11px;color:#912e28}
+.nataiji-professor-mode .prof-account-delete-link{color:#912e28}
+.nataiji-professor-mode .prof-backup-panel{display:grid;gap:8px}
+.nataiji-professor-mode .prof-backup-panel p{margin:0}
+.nataiji-professor-mode .prof-backup-panel [role="status"]:empty{display:none}

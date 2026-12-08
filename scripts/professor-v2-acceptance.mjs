@@ -503,6 +503,20 @@ try{
  check('private class settings save a new name from More',(await page.locator('#profManageClassSelect').innerText()).includes('2AS-Renamed QA'));
  await page.locator('.professor-x').click();
  check('institution linking is accessible in More',await page.locator('#profMoreInstitution').isVisible());
+ check('More has four compact groups with no hero',(await page.locator('.prof-more-group h2').allTextContents()).join('|')==='Outils pédagogiques|Gestion du travail|Compte et données|Application et aide'&&await page.locator('.prof-more-reference-hero').count()===0);
+ check('More keeps logout last and moves deletion and refresh into their own views',await page.locator('.prof-more-compact-row').last().getAttribute('id')==='profMoreLogout'&&await page.locator('#profMoreDelete,#profMoreRefresh').count()===0);
+ await page.locator('#profMoreAccount').click();
+ await page.locator('#profMoreDelete').click();
+ await page.locator('#profDeleteAccountNow').click();
+ check('account deletion remains protected by password and confirmation',await page.locator('#profDeletePassword,#profDeleteConfirm').count()===2&&(await page.locator('.professor-modal .professor-msg').innerText()).includes('mot de passe'));
+ await page.locator('.professor-x').click();
+ await page.locator('#profMoreBackup').click();
+ check('backup page provides refresh, export and restore',await page.locator('#profMoreRefresh').isVisible()&&await page.locator('#profExportDrafts').isVisible()&&await page.locator('#profImportDrafts').isVisible());
+ const refreshResponse=page.waitForResponse(response=>response.url().endsWith('/api/professor/profile')&&response.request().method()==='GET');
+ await page.locator('#profMoreRefresh').click();
+ check('refresh in backup fetches the verified profile',(await refreshResponse).ok());
+ await page.locator('#profBackupBack').click();
+
  await page.locator('[data-prof-nav="grades"]').click();
  const newClassId=await page.locator('#pv2GradeClassSelect option').filter({hasText:'2AS-Renamed QA'}).getAttribute('value');
  await page.locator('#pv2GradeClassSelect').selectOption(newClassId);
