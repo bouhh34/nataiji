@@ -178,7 +178,7 @@ function directorTeachingAreaLabel(){
  const level=institution?.level;
  return level==='middle'||level==='secondary'?t('الانتقال إلى مساحة الأستاذ','Passer à l’espace professeur'):level==='primary'?t('الانتقال إلى مساحة المعلم','Passer à l’espace enseignant'):t('الانتقال إلى مساحة التدريس','Passer à l’espace pédagogique')
 }
-function openTeacherArea(){
+function openTeacherArea(view,classId){
  if(!institution?.id){message(t('سجّل المؤسسة أولًا لتحديد مساحة التدريس المناسبة.','Enregistrez d’abord votre établissement.'),true);return}
  const professorSpace=institution.level==='middle'||institution.level==='secondary';
  if(professorSpace&&!window.NataijiProfessor?.openDirector){
@@ -192,13 +192,13 @@ function openTeacherArea(){
   back.remove();void dashboard()
  };
  try{
-  if(professorSpace)return window.NataijiProfessor.openDirector(user);
-  if(typeof startApp==='function')return startApp();
+  if(professorSpace)return window.NataijiProfessor.openDirector(user,view,classId);
+  if(typeof startApp==='function')return Promise.resolve(startApp()).then(()=>{if(typeof setView==='function'&&['students','reports','grades'].includes(view))setView(view)});
  }catch(error){console.warn('Cannot open teaching workspace',error)}
  back.remove();panel.style.display='';document.documentElement.classList.add('nataiji-director-mode');
  message(t('تعذر فتح مساحة التدريس، أعد المحاولة.','Impossible d’ouvrir l’espace pédagogique.'),true)
 }
-function err(e){return ({director_institution_missing:t('أنشئ المؤسسة أولًا','Créez votre établissement'),institution_already_exists:t('توجد مؤسسة مرتبطة بهذا الحساب','Un établissement est déjà associé'),record_version_conflict:t('تم تعديل السجل على جهاز آخر؛ أعد تحميله','Ce registre a été modifié sur un autre appareil'),sensitive_register_not_enabled:t('سيُفعّل السجل الصحي بعد توفير الحماية المطلوبة','Ce registre sera activé après sécurisation'),durable_storage_required:t('قاعدة البيانات غير متاحة حاليًا','Base de données indisponible')})[e?.code]||t('تعذر الحفظ؛ تحقق من الاتصال وأعد المحاولة','Enregistrement impossible, vérifiez votre connexion')}
+function err(e){return ({too_many_requests:t('محاولات كثيرة. انتظر قليلًا ثم أعد المحاولة.','Trop de tentatives. Réessayez dans quelques minutes.'),invitation_unavailable:t('هذه الدعوة لم تعد صالحة.','Cette invitation n’est plus valide.'),invalid_invitation:t('تحقق من رمز الدعوة.','Vérifiez le code d’invitation.'),director_institution_missing:t('أنشئ المؤسسة أولًا','Créez votre établissement'),institution_already_exists:t('توجد مؤسسة مرتبطة بهذا الحساب','Un établissement est déjà associé'),record_version_conflict:t('تم تعديل السجل على جهاز آخر؛ أعد تحميله','Ce registre a été modifié sur un autre appareil'),sensitive_register_not_enabled:t('سيُفعّل السجل الصحي بعد توفير الحماية المطلوبة','Ce registre sera activé après sécurisation'),durable_storage_required:t('قاعدة البيانات غير متاحة حاليًا','Base de données indisponible')})[e?.code]||t('تعذر الحفظ؛ تحقق من الاتصال وأعد المحاولة','Enregistrement impossible, vérifiez votre connexion')}
 function message(value,bad=false){const el=$('#directorMessage');if(el){el.textContent=value;el.classList.toggle('bad',bad)}}
 const directorReadCache=new Map(),directorReadPending=new Map();
 let directorReadEpoch=0;
@@ -222,19 +222,139 @@ async function network(url,options={}){
 }
 function apiPost(url,data,method='POST'){return network(url,{method,body:JSON.stringify(data)})}
 const formField=(name,label,value='',kind='text')=>'<label>'+label+'<input name="'+name+'" type="'+kind+'" value="'+esc(value)+'" maxlength="160" required></label>';
+const directorTabs=[
+ ['home','الرئيسية','Accueil','home',dashboard],
+ ['classes','الأقسام','Classes','school',classesPage],
+ ['teachers','الأساتذة','Enseignants','users',members],
+ ['records','السجلات','Registres','list',registersPage],
+ ['more','المزيد','Plus','settings',morePage]
+];
+let activeTab='home';
+function openTab(tab){
+ if($('.director-form :is(button,input)[type="submit"]:disabled')){
+  message(t('انتظر انتهاء الحفظ.','Attendez la fin de l’enregistrement.'));
+  return;
+ }
+ if($('.director-form[data-dirty="true"]')&&!confirm(t('لديك تعديلات لم تُحفظ. هل تريد مغادرة الصفحة؟','Des modifications ne sont pas enregistrées. Quitter cette page ?')))return;
+ activeTab=tab;
+ const entry=directorTabs.find(item=>item[0]===tab);
+ if(entry)void entry[4]();
+}
+function action(id,label,icon){
+ return '<button class="director-shortcut" id="'+id+'" type="button">'+directorIcon(icon,19)+'<span>'+esc(label)+'</span></button>';
+}
+function openTimetables(){
+ if(!window.NataijiDirectorTimetables?.open)return message(t('حدّث التطبيق لفتح الجداول الدراسية.','Actualisez pour ouvrir les emplois du temps.'),true);
+ return window.NataijiDirectorTimetables.open({frame,institution,user,t,esc,network,apiPost,icon:directorIcon,message});
+}
+function registersPage(){
+ frame(t('السجلات','Registres'),'<div class="director-grid">'+cardButtons()+'</div>',{home:true});
+ $$('[data-director-register]').forEach(button=>button.onclick=()=>{
+  if(button.getAttribute('aria-disabled')==='true')return message(t('السجل الصحي غير مفعّل.','Registre médical désactivé.'),true);
+  currentCategory=button.dataset.directorRegister;
+  void openRegister();
+ });
+}
+function classesPage(){
+ const secondary=institution?.level==='middle'||institution?.level==='secondary';
+ const directory=(overview?.classDirectory||[]).map(row=>'<article class="director-member"><b dir="auto">'+esc(row.name)+'</b>'+
+  (secondary?'<button type="button" data-director-class="'+esc(row.id)+'">'+t('عرض التلاميذ','Voir les élèves')+'</button>':'')+'</article>').join('');
+ frame(t('الأقسام','Classes'),'<div class="director-shortcuts">'+
+  action('directorManageClasses',t('إدارة الأقسام والتلاميذ','Gérer les classes et élèves'),'users')+
+  action('directorManageGrades',t('إدارة المواد والدرجات','Gérer les matières et notes'),'list')+
+  action('directorSchoolReports',t('النتائج والكشوف','Résultats et bulletins'),'bookmark')+
+  action('directorTimetables',t('الجداول الدراسية','Emplois du temps'),'visits')+'</div>'+directory,{home:true});
+ $$('[data-director-class]').forEach(button=>button.onclick=()=>openTeacherArea('students',button.dataset.directorClass));
+ $('#directorManageClasses').onclick=()=>openTeacherArea('students');
+ $('#directorManageGrades').onclick=()=>openTeacherArea('grades');
+ $('#directorSchoolReports').onclick=()=>openTeacherArea('reports');
+ $('#directorTimetables').onclick=openTimetables;
+}
+function morePage(){
+ const group=(title,rows)=>'<section class="director-more-group"><h2>'+title+'</h2><div class="director-shortcuts">'+rows.join('')+'</div></section>';
+ frame(t('المزيد','Plus'),
+  group(t('إدارة المؤسسة','Établissement'),[
+   action('directorSettings',t('إعدادات المؤسسة والسنة الدراسية','Paramètres et année scolaire'),'school')])+
+  group(t('الحساب والبيانات','Compte et données'),[
+   action('directorAccountSettings',t('إعدادات الحساب','Paramètres du compte'),'settings'),
+   action('directorSync',t('النسخ الاحتياطي والمزامنة','Sauvegarde et synchronisation'),'link'),
+   action('directorLanguage',t('اللغة · Français','Langue · العربية'),'list')])+
+  group(t('التطبيق والمساعدة','Application et aide'),[
+   action('directorTeacherArea',directorTeachingAreaLabel(),'users'),
+   action('directorUpdate',t('تحديث التطبيق','Mettre à jour'),'settings'),
+   action('directorShareApp',t('مشاركة نتائجي','Partager Nataiji'),'link'),
+   action('directorSupport',t('الدعم والملاحظات','Support et commentaires'),'link'),
+   '<a href="/privacy.html">'+t('سياسة الخصوصية','Confidentialité')+'</a>',
+   '<a href="/terms.html">'+t('شروط الاستخدام','Conditions d’utilisation')+'</a>'])+
+  action('directorLogout',t('تسجيل الخروج','Déconnexion'),'logout'),{home:true});
+ $('#directorSettings').onclick=institutionForm;
+ $('#directorAccountSettings').onclick=()=>frame(t('إعدادات الحساب','Paramètres du compte'),'<p>'+esc(user.name)+'</p><a href="/delete-account.html">'+t('حذف الحساب','Supprimer le compte')+'</a>');
+ $('#directorTeacherArea').onclick=()=>openTeacherArea();
+ $('#directorSupport').onclick=()=>frame(t('الدعم والملاحظات','Support et commentaires'),
+  '<div class="director-shortcuts"><a href="https://wa.me/22234280062" target="_blank" rel="noopener">WhatsApp</a>'+
+  '<a href="mailto:bahmedou596@gmail.com">'+t('البريد الإلكتروني','E-mail')+'</a></div>');
+ $('#directorLogout').onclick=logout;
+ $('#directorSync').onclick=()=>{
+  const professorSpace=['middle','secondary'].includes(institution.level);
+  frame(t('النسخ الاحتياطي والمزامنة','Sauvegarde et synchronisation'),
+   '<div class="director-shortcuts">'+action('directorSyncNow',t('مزامنة السجلات','Synchroniser les registres'),'link')+
+   (professorSpace?action('directorGradeBackup',t('النسخة الاحتياطية ومسودات الدرجات','Sauvegarde et brouillons de notes'),'list'):'')+'</div>');
+  $('#directorSyncNow').onclick=async()=>{await flushPending();await updateDirectorSync()};
+  $('#directorGradeBackup')?.addEventListener('click',()=>openTeacherArea('backup'));
+ };
+ $('#directorLanguage').onclick=()=>{localStorage.setItem('nataiji-lang',lang()?'ar':'fr');document.documentElement.dir=lang()?'ltr':'rtl';document.documentElement.lang=lang()?'fr':'ar';document.documentElement.classList.toggle('lang-fr',lang());document.documentElement.classList.toggle('lang-ar',!lang());morePage()};
+ $('#directorUpdate').onclick=async()=>{try{await (await navigator.serviceWorker?.getRegistration())?.update();message(t('تم فحص التحديثات','Vérification terminée'))}catch(error){message(err(error),true)}};
+ $('#directorShareApp').onclick=async()=>{try{if(navigator.share)await navigator.share({title:'Nataiji',url:location.origin});else await navigator.clipboard.writeText(location.origin)}catch(error){if(error.name!=='AbortError')message(err(error),true)}};
+}
+async function updateDirectorSync(){
+ const badge=$('#directorSyncBadge');
+ if(!badge)return;
+ try{
+  const entries=await pendingEntries();
+  badge.textContent=entries.length?t('بانتظار المزامنة','En attente de synchronisation'):
+   window.__nataijiOfflineActive||navigator.onLine===false||overview?._directorCached?t('دون اتصال','Hors connexion'):t('متصل','En ligne');
+ }catch{badge.textContent=t('تعذر فحص المزامنة','Synchronisation non confirmée')}
+}
 function frame(title,contents,options={}){
  const isHome=options.home===true,el=show();
  el.classList.toggle('director-subpage',!isHome);
  const backButton=isHome?'':'<div class="director-subpage-nav"><button id="directorBack" class="director-back" type="button">'+(lang()?'<svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>':'<svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>')+'<span>'+t('رجوع','Retour')+'</span></button><span class="director-page-breadcrumb">'+t('الإدارة المدرسية','Administration scolaire')+'</span></div>';
- el.innerHTML='<div class="director-shell"><header class="director-top"><div class="director-brand"><img src="/nataiji-brand-mark.png" alt="" width="46" height="46"><div><b>'+t('نتائجي | الإدارة','Nataiji | Direction')+'</b><small>'+esc(user?.name||'')+'</small></div></div><div class="director-actions"><button id="directorHome" type="button">'+t('الرئيسية','Accueil')+'</button><button id="directorTeacherArea" type="button">'+directorTeachingAreaLabel()+'</button><details class="director-account"><summary>'+t('الحساب','Compte')+'</summary><div class="director-account-menu"><button id="directorLogout" type="button">'+t('الخروج','Quitter')+'</button></div></details></div></header><div class="director-wrap">'+backButton+'<h1>'+esc(title)+'</h1><p id="directorMessage" role="status"></p>'+contents+'</div></div>';
- $('#directorHome',el).onclick=()=>{void dashboard()};
- $('#directorTeacherArea',el).onclick=openTeacherArea;
- $('#directorLogout',el).onclick=logout;
+ const nav=institution?.id?'<nav class="director-bottom-nav" aria-label="'+t('التنقل','Navigation')+'">'+directorTabs.map(([key,ar,fr,icon])=>
+  '<button type="button" data-director-tab="'+key+'"'+(key==='home'?' id="directorHome"':'')+(key===activeTab?' aria-current="page"':'')+'>'+directorIcon(icon,21)+'<span>'+t(ar,fr)+'</span></button>').join('')+'</nav>':'';
+ el.innerHTML='<div class="director-shell"><header class="director-top"><div class="director-brand"><img src="/nataiji-brand-mark.png" alt="" width="46" height="46"><div><b>Nataiji · '+t('الإدارة','Direction')+'</b><small>'+esc(user?.name||'')+'</small></div></div></header><div class="director-wrap">'+backButton+'<div class="director-page-heading"><h1>'+esc(title)+'</h1>'+(institution?.id?'<small id="directorSyncBadge" role="status"></small>':'')+'</div><p id="directorMessage" role="status"></p>'+contents+'</div>'+nav+'</div>';
+ $$('.director-form',el).forEach(form=>form.addEventListener('input',()=>{form.dataset.dirty='true'}));
+ $$('[data-director-tab]',el).forEach(button=>button.onclick=()=>openTab(button.dataset.directorTab));
  const back=$('#directorBack',el);
- if(back)back.onclick=()=>options.backAction?options.backAction():void dashboard();
+ if(back)back.onclick=()=>options.backAction?options.backAction():openTab(activeTab);
+ void updateDirectorSync();
  return el
 }
 async function logout(){try{await apiPost('/api/auth/logout',{})}catch{message(t('لإنهاء الجلسة بأمان اتصل بالإنترنت أولًا.','Reconnectez-vous pour vous déconnecter en toute sécurité.'),true);return}window.NataijiOfflineResume?.clear();currentUser=null;hide();location.reload()}
+// ANSADE, Rapport général du RGPH-5, annexe par wilaya et moughataa.
+const directorLocations=[
+ ["الحوض الشرقي","Hodh Chargui",[["آمرج","Amourj"],["باسكنو","Bassiknou"],["جيكني","Djigueni"],["النعمة","Néma"],["ولاتة","Oualata"],["تمبدغة","Timbédra"],["انبيكت لحواش","Nbeiket Lahwache"],["عدل بكرو","Adel Bagrou"]]],
+ ["الحوض الغربي","Hodh El Gharbi",[["العيون","Aioun"],["كوبني","Koubenni"],["تامشكط","Tamcheket"],["الطينطان","Tintane"],["اطويل","Touil"]]],
+ ["العصابة","Assaba",[["باركيول","Barkewol"],["بومديد","Boumdeid"],["كرو","Guérou"],["كنكوصة","Kankoussa"],["كيفه","Kiffa"]]],
+ ["كوركول","Gorgol",[["كيهيدي","Kaédi"],["مقامة","Maghama"],["امبود","Mbout"],["مونكل","Mounguel"],["لكصيبة","Lexeiba"]]],
+ ["لبراكنة","Brakna",[["ألاك","Aleg"],["بابابي","Bababé"],["بوكي","Boghé"],["مقطع لحجار","Magta Lahjar"],["امباني","Mbagne"],["مال","Maal"]]],
+ ["اترارزة","Trarza",[["بوتلميت","Boutlimit"],["كرمسين","Keur Macène"],["المذرذرة","Mederdra"],["واد الناقة","Ouad Naga"],["اركيز","Rkiz"],["روصو","Rosso"],["تكنت","Tekane"]]],
+ ["آدرار","Adrar",[["أوجفت","Aoujeft"],["أطار","Atar"],["شنقيط","Chinguitti"],["وادان","Ouadane"]]],
+ ["داخلت نواذيبو","Dakhlet Nouadhibou",[["نواذيبو","Nouadhibou"],["الشامي","Chami"]]],
+ ["تكانت","Tagant",[["المجرية","Moudjeria"],["تيشيت","Tichit"],["تجكجة","Tidjikdja"]]],
+ ["كيديماغا","Guidimakha",[["ولد ينجه","Ould Yenge"],["سيلبابي","Sélibaby"],["غابو","Ghabou"],["ومبو","Wompou"]]],
+ ["تيرس زمور","Tiris Zemmour",[["بئر أم اكرين","Bir Mogrein"],["افديرك","Fdeirik"],["ازويرات","Zoueratt"]]],
+ ["إينشيري","Inchiri",[["أكجوجت","Akjoujt"],["بنشاب","Bennechab"]]],
+ ["نواكشوط الغربية","Nouakchott-Ouest",[["لكصر","Ksar"],["تفرغ زينة","Tevragh Zeina"],["السبخة","Sebkha"]]],
+ ["نواكشوط الشمالية","Nouakchott-Nord",[["تيارت","Teyaret"],["دار النعيم","Dar Naim"],["توجنين","Toujouinine"]]],
+ ["نواكشوط الجنوبية","Nouakchott-Sud",[["الميناء","El Mina"],["عرفات","Arafat"],["الرياض","Riyad"]]]
+];
+function locationOptions(choices,selected,placeholder){
+ const matches=choices.find(entry=>entry.includes(selected));
+ return '<option value="">'+placeholder+'</option>'+
+  (selected&&!matches?'<option selected value="'+esc(selected)+'">'+esc(selected)+'</option>':'')+
+  choices.map(([ar,fr])=>'<option value="'+esc(matches?.[0]===ar?selected:ar)+'"'+
+   (matches?.[0]===ar?' selected':'')+'>'+esc(t(ar,fr))+'</option>').join('');
+}
 function institutionForm(){
  const d=institution||{},edit=!!d.id;
  const body='<p class="director-intro">'+t('ابدأ بتسجيل مؤسستك، ويمكنك العمل دون ربط أي معلم.','Enregistrez votre établissement. Le lien avec les enseignants est facultatif.')+'</p><form id="directorSchoolForm" class="director-form">'+
@@ -242,11 +362,20 @@ function institutionForm(){
   [['primary',t('ابتدائي','Primaire')],['middle',t('إعدادي','Collège')],['secondary',t('ثانوي','Lycée')]].map(([k,v])=>'<option value="'+k+'"'+(d.level===k?' selected':'')+'>'+v+'</option>').join('')+'</select></label>'+
   formField('name',t('اسم المؤسسة بالعربية','Nom de l’établissement (arabe)'),d.name)+
   '<label>'+t('اسم المؤسسة بالفرنسية (اختياري)','Nom en français (facultatif)')+'<input name="nameFr" value="'+esc(d.name_fr||'')+'" maxlength="160"></label>'+
-  '<label>'+t('الولاية','Wilaya')+'<input name="region" value="'+esc(d.region||'')+'" maxlength="160"></label>'+
-  '<label>'+t('المقاطعة','Moughataa')+'<input name="district" value="'+esc(d.district||'')+'" maxlength="160"></label>'+
-  '<label>'+t('السنة الدراسية','Année scolaire')+'<input name="academicYear" value="'+esc(d.academic_year||'2026-2027')+'" maxlength="20"></label>'+
+  '<label>'+t('الولاية','Wilaya')+'<select name="region" required>'+locationOptions(directorLocations,d.region,t('اختر الولاية','Choisir la wilaya'))+'</select></label>'+
+  '<label>'+t('المقاطعة','Moughataa')+'<select name="district" required></select></label>'+
+  '<label>'+t('السنة الدراسية','Année scolaire')+'<input name="academicYear" value="'+esc(d.academic_year||'2026-2027')+'" maxlength="20" required></label>'+
   '<button class="director-primary" type="submit">'+t('حفظ المؤسسة','Enregistrer')+'</button></form>';
  const el=frame(edit?t('إعدادات المؤسسة','Paramètres de l’établissement'):t('إنشاء مؤسسة','Créer un établissement'),body,{home:!edit});
+ const form=$('#directorSchoolForm',el);
+ const region=form.elements.region,district=form.elements.district;
+ const populateDistrict=(selected='')=>{
+  const choices=directorLocations.find(row=>row.includes(region.value))?.[2]||[];
+  district.innerHTML=locationOptions(choices,selected,t('اختر المقاطعة','Choisir la moughataa'));
+  district.disabled=!region.value;
+ };
+ region.onchange=()=>populateDistrict();
+ populateDistrict(d.district);
  $('#directorSchoolForm',el).onsubmit=async e=>{e.preventDefault();const btn=$('button[type=submit]',e.currentTarget);btn.disabled=true;const data=Object.fromEntries(new FormData(e.currentTarget));try{const result=await apiPost('/api/director/institution',data,edit?'PATCH':'POST');institution=result.institution;await dashboard()}catch(error){message(err(error),true);btn.disabled=false}};
 }
 function cardButtons(){
@@ -263,59 +392,120 @@ async function dashboard(){
    overview=await network('/api/director/overview');institution=overview.institution;
    if(!institution)return institutionForm();
    saveCachedHome();
-  }catch(error){if(error?.status===404)return institutionForm();const cached=readCachedHome();if(!cached)throw error;institution=cached.institution;overview=cached.overview}
+  }catch(error){if(error?.status===404)return institutionForm();const cached=readCachedHome();if(!cached)throw error;institution=cached.institution;overview={...cached.overview,_directorCached:true}}
 
-  const body=(window.__nataijiOfflineActive||navigator.onLine===false?'<p class="director-offline-notice">'+t('وضع دون إنترنت: البيانات المحفوظة متاحة للقراءة، ويلزم الاتصال لحفظ التعديلات.','Hors connexion : consultation disponible, enregistrement après reconnexion.')+'</p>':'')+'<div class="director-welcome"><div><small>'+t('لوحة المدير','Espace direction')+'</small><h2>'+esc(institution.name)+'</h2><p>'+esc(institution.academic_year||'')+' · '+t('إدارة مستقلة مع ربط اختياري للمعلمين','Gestion autonome et partage facultatif')+'</p></div><button type="button" id="directorSettings">'+t('الإعدادات','Paramètres')+'</button></div>'+
-  '<div class="director-stats"><article><b>'+Number(overview.memberCount||0)+'</b><span>'+t('معلمون مرتبطون','Enseignants liés')+'</span></article><article><b>'+Object.values(overview.registerCounts||{}).reduce((a,b)=>a+Number(b||0),0)+'</b><span>'+t('قيود محفوظة','Entrées enregistrées')+'</span></article></div>'+
-  '<div class="director-tools"><button type="button" id="directorInvite">＋ '+t('دعوة معلم','Inviter un enseignant')+'</button><button type="button" id="directorMembers">'+t('الحسابات المرتبطة','Comptes liés')+'</button><button type="button" id="directorFamily">🏅 '+t('التكريم ومراسلة أولياء الأمور','Certificats et messages aux parents')+'</button></div>'+
-  '<div class="director-timetable-link"><button id="directorTimetables" type="button"><span class="director-card-icon" aria-hidden="true">'+directorIcon('visits',23)+'</span><span><b>'+t('الجدول الدراسي للأقسام','Emplois du temps des classes')+'</b><small>'+t('جدول مستقل لكل قسم · الحصص والمواد والأساتذة','Un emploi du temps par classe · matières, horaires et enseignants')+'</small></span><span aria-hidden="true">'+directorIcon('arrow',18)+'</span></button></div>'+'<h3>'+t('السجلات الإدارية','Registres administratifs')+'</h3><div class="director-grid">'+cardButtons()+'</div>';
-  frame(t('الإدارة المدرسية','Administration scolaire'),body,{home:true});
-  if(!window.__nataijiOfflineActive)void flushPending();
-  $('#directorSettings').onclick=institutionForm;
-  $('#directorInvite').onclick=invite;
-  $('#directorMembers').onclick=members;
+  activeTab='home';
+  const count=Object.values(overview.registerCounts||{}).reduce((sum,n)=>sum+Number(n||0),0);
+  const stats=[
+   ['classes',overview.studentCount,t('التلاميذ','Élèves')],
+   ['teachers',overview.memberCount,t('الأساتذة','Enseignants')],
+   ['classes',overview.classCount,t('الأقسام','Classes')],
+   ['records',count,t('السجلات','Registres')]
+  ];
+  const body='<div class="director-welcome"><div><h2>'+esc((lang()&&institution.name_fr)||institution.name)+'</h2><p dir="ltr">'+esc(institution.academic_year||'')+'</p></div></div>'+
+  '<div class="director-stats">'+stats.map(([tab,n,label])=>'<button type="button" data-stat-tab="'+tab+'"><b>'+(n??'—')+'</b><span>'+label+'</span></button>').join('')+'</div>'+
+  '<h2>'+t('وصول سريع','Accès rapide')+'</h2><div class="director-shortcuts">'+
+  action('directorInvite',t('دعوة أستاذ','Inviter un enseignant'),'plus')+
+  action('directorTimetables',t('الجداول الدراسية','Emplois du temps'),'visits')+
+  action('directorResults',t('النتائج المدرسية','Résultats scolaires'),'list')+
+  action('directorFamily',t('التكريم ومراسلة أولياء الأمور','Certificats et messages aux parents'),'bookmark')+'</div>';
+  frame(t('الرئيسية','Accueil'),body,{home:true});
+  if(!window.__nataijiOfflineActive)void flushPending().finally(updateDirectorSync);
+  $$('[data-stat-tab]').forEach(button=>button.onclick=()=>openTab(button.dataset.statTab));
+  $('#directorInvite').onclick=()=>{activeTab='teachers';void invite()};
   $('#directorFamily').onclick=()=>{if(!window.NataijiFamily?.openDirector){message(t('حدّث التطبيق لفتح التواصل الأسري.','Actualisez l’application pour ouvrir la communication familiale.'),true);return}void window.NataijiFamily.openDirector(user)};
-  $('#directorTimetables').onclick=()=>{if(!window.NataijiDirectorTimetables?.open){message(t('حدّث التطبيق لفتح الجداول الدراسية.','Actualisez pour ouvrir les emplois du temps.'),true);return}window.NataijiDirectorTimetables.open({frame,institution,user,t,esc,network,apiPost,icon:directorIcon,message})};
-  $$('[data-director-register]').forEach(b=>b.onclick=()=>{currentCategory=b.dataset.directorRegister;if(health.has(currentCategory)){message(t('السجلات الصحية غير مفعلة حتى توفير الحماية والخصوصية اللازمة.','Registres médicaux désactivés jusqu’à mise en place des protections.'),true);return}void openRegister()});
+  $('#directorResults').onclick=()=>openTeacherArea('reports');
+  $('#directorTimetables').onclick=()=>{activeTab='classes';void openTimetables()};
  }catch(e){frame(t('الإدارة المدرسية','Administration scolaire'),'<p class="director-intro">'+err(e)+'</p><button type="button" id="directorRetry">'+t('إعادة المحاولة','Réessayer')+'</button>',{home:true});$('#directorRetry').onclick=()=>void dashboard()}
 }
 async function invite(){
- frame(t('دعوة معلم أو أستاذ','Inviter un enseignant'),'<p class="director-intro">'+t('يستخدم المعلم حسابه الحالي ويدخل الرمز بنفسه للموافقة. لا يحصل المدير على درجات المعلم تلقائيًا.','L’enseignant accepte depuis son compte. Ses notes ne sont pas partagées automatiquement.')+'</p><button type="button" class="director-primary" id="generateInvite">'+t('إنشاء رمز دعوة','Créer un code')+'</button><p id="inviteResult"></p>');
- $('#generateInvite').onclick=async e=>{e.target.disabled=true;try{const r=await apiPost('/api/director/invitations',{});$('#inviteResult').innerHTML='<b dir="ltr">'+esc(r.code)+'</b><p>'+t('صالح لمدة سبعة أيام ولشخص واحد. انسخ الرمز الآن.','Valide sept jours, à usage unique. Copiez-le.')+'</p><button type="button" id="copyInvite">'+t('نسخ الرمز','Copier le code')+'</button>';$('#copyInvite').onclick=()=>navigator.clipboard?.writeText(r.code)}catch(error){message(err(error),true);e.target.disabled=false}};
+ const el=frame(t('دعوات الأساتذة','Invitations des enseignants'),
+  action('generateInvite',t('إنشاء دعوة','Créer une invitation'),'plus')+
+  '<div id="inviteResult"></div><div id="directorInviteList"></div>');
+ const list=$('#directorInviteList',el);
+ const stateLabels={
+  active:t('صالحة','Valide'),used:t('مستخدمة','Utilisée'),
+  expired:t('منتهية','Expirée'),revoked:t('ملغاة','Annulée')
+ };
+ const load=async()=>{
+  const result=await network('/api/director/invitations');
+  if(!list.isConnected)return;
+  list.innerHTML=result.invitations.map(row=>'<article class="director-member"><div><b>'+stateLabels[row.status]+'</b><small>'+t('تنتهي في ','Expire le ')+
+   esc(new Date(row.expiresAt).toLocaleDateString(lang()?'fr':'ar'))+'</small></div>'+
+   (row.status==='active'?'<button type="button" data-revoke-invite="'+esc(row.id)+'">'+t('إلغاء الدعوة','Annuler l’invitation')+'</button>':'')+'</article>').join('')||
+   '<p>'+t('لا توجد دعوات','Aucune invitation')+'</p>';
+  $$('[data-revoke-invite]',list).forEach(button=>button.onclick=async()=>{
+   if(!confirm(t('إلغاء هذه الدعوة؟','Annuler cette invitation ?')))return;
+   button.disabled=true;
+   try{await network('/api/director/invitations/'+encodeURIComponent(button.dataset.revokeInvite),{method:'DELETE'});await load()}
+   catch(error){message(err(error),true);button.disabled=false}
+  });
+ };
+ const result=$('#inviteResult',el);
+ $('#generateInvite',el).onclick=async event=>{
+  const button=event.currentTarget;
+  button.disabled=true;
+  try{
+   const invitation=await apiPost('/api/director/invitations',{});
+   if(!result.isConnected)return;
+   result.innerHTML='<label>'+t('رمز الانضمام · صالح لمدة سبعة أيام','Code d’adhésion · valable sept jours')+
+    '<input id="directorInviteCode" readonly dir="ltr" value="'+esc(invitation.code)+'"></label>'+
+    '<div class="director-tools">'+action('copyInvite',t('نسخ الرمز','Copier le code'),'list')+
+    action('shareInvite',t('مشاركة الدعوة','Partager l’invitation'),'link')+'</div>';
+   const shareText=t('رمز الانضمام إلى المؤسسة في نتائجي: ','Code d’adhésion à l’établissement dans Nataiji : ')+invitation.code;
+   $('#copyInvite',result).onclick=async()=>{
+    try{await navigator.clipboard.writeText(invitation.code);message(t('تم نسخ الرمز','Code copié'))}
+    catch{$('#directorInviteCode',result).select()}
+   };
+   $('#shareInvite',result).onclick=async()=>{
+    if(!navigator.share){$('#copyInvite',result).click();return}
+    try{await navigator.share({title:'Nataiji',text:shareText})}
+    catch(error){if(error.name!=='AbortError')message(err(error),true)}
+   };
+   await load();
+  }catch(error){message(err(error),true)}finally{button.disabled=false}
+ };
+ try{await load()}catch(error){if(list.isConnected)message(err(error),true)}
 }
 async function members(){
- frame(t('المعلمون المرتبطون','Enseignants associés'),'<p class="director-intro">'+t('لكل معلم حسابه المستقل. إلغاء الربط لا يحذف نتائجه.','Chaque enseignant garde son compte et ses résultats.')+'</p><div id="directorMembersList">'+t('جاري التحميل...','Chargement...')+'</div>');
- try{const r=await network('/api/director/members');$('#directorMembersList').innerHTML=r.members.length?r.members.map(m=>'<article class="director-member"><div><b>'+esc(m.name||t('حساب معلم','Compte enseignant'))+'</b><small>'+esc(m.member_role==='professor'?t('أستاذ','Professeur'):t('معلم','Enseignant'))+'</small></div><button type="button" data-unlink="'+esc(m.user_id)+'">'+t('فصل','Dissocier')+'</button></article>').join(''):'<p>'+t('لا توجد حسابات مرتبطة بعد','Aucun compte associé')+'</p>';$$('[data-unlink]').forEach(b=>b.onclick=async()=>{if(!confirm(t('إلغاء الربط دون حذف بيانات المعلم؟','Dissocier sans supprimer les données ?')))return;try{await network('/api/director/members/'+encodeURIComponent(b.dataset.unlink),{method:'DELETE'});await members()}catch(error){message(err(error),true)}})}catch(e){message(err(e),true)}
+ frame(t('المعلمون المرتبطون','Enseignants associés'),action('directorInvite',t('دعوة أستاذ','Inviter un enseignant'),'plus')+'<div id="directorMembersList">'+t('جاري التحميل...','Chargement...')+'</div>');
+ $('#directorInvite').onclick=invite;
+ const list=$('#directorMembersList');
+ try{const r=await network('/api/director/members');if(!list.isConnected)return;list.innerHTML=r.members.length?r.members.map(m=>'<article class="director-member"><div><b>'+esc(m.name||t('حساب معلم','Compte enseignant'))+'</b><small>'+esc(m.member_role==='professor'?t('أستاذ','Professeur'):t('معلم','Enseignant'))+'</small></div><button type="button" data-unlink="'+esc(m.user_id)+'">'+t('فصل','Dissocier')+'</button></article>').join(''):'<p>'+t('لا توجد حسابات مرتبطة بعد','Aucun compte associé')+'</p>';$$('[data-unlink]').forEach(b=>b.onclick=async()=>{if(!confirm(t('إلغاء الربط دون حذف بيانات المعلم؟','Dissocier sans supprimer les données ?')))return;try{await network('/api/director/members/'+encodeURIComponent(b.dataset.unlink),{method:'DELETE'});await members()}catch(error){message(err(error),true)}})}catch(e){message(err(e),true)}
 }
 async function openRegister(){
  const category=currentCategory,row=labels.find(r=>r[0]===category);
- frame(t(row[1],row[2]),'<p class="director-register-intro">'+t('حفظ قيود المؤسسة وتنظيمها مع إمكانية التعديل والطباعة.','Enregistrez et organisez les documents, avec modification et impression.')+'</p><div class="director-tools director-register-tools"><button type="button" class="director-primary" id="directorNewEntry">'+directorIcon('plus',17)+t('إضافة قيد','Nouvelle entrée')+'</button><button type="button" id="directorSyncEntries">'+directorIcon('link',16)+t('مزامنة القيود','Synchroniser')+'</button></div><details class="director-sync-help"><summary>'+t('كيف تعمل المزامنة؟','Comment synchroniser ?')+'</summary><p class="director-sync-hint">'+t('ترسل المزامنة القيود المحفوظة على هذا الجهاز إلى حساب مؤسستك، ثم تُحدّث القائمة من الخادم.','La synchronisation envoie les entrées locales à votre établissement, puis actualise la liste depuis le serveur.')+'</p></details><p id="directorSyncStatus" role="status"></p><div id="directorRecords" aria-live="polite">'+t('جاري تحميل السجلات...','Chargement...')+'</div>');
+ const registerFrame=frame(t(row[1],row[2]),'<p class="director-register-intro">'+t('حفظ قيود المؤسسة وتنظيمها مع إمكانية التعديل والطباعة.','Enregistrez et organisez les documents, avec modification et impression.')+'</p><div class="director-tools director-register-tools"><button type="button" class="director-primary" id="directorNewEntry">'+directorIcon('plus',17)+t('إضافة قيد','Nouvelle entrée')+'</button><button type="button" id="directorSyncEntries">'+directorIcon('link',16)+t('مزامنة القيود','Synchroniser')+'</button></div><details class="director-sync-help"><summary>'+t('كيف تعمل المزامنة؟','Comment synchroniser ?')+'</summary><p class="director-sync-hint">'+t('ترسل المزامنة القيود المحفوظة على هذا الجهاز إلى حساب مؤسستك، ثم تُحدّث القائمة من الخادم.','La synchronisation envoie les entrées locales à votre établissement, puis actualise la liste depuis le serveur.')+'</p></details><p id="directorSyncStatus" role="status"></p><div id="directorRecords" aria-live="polite">'+t('جاري تحميل السجلات...','Chargement...')+'</div>');
+ const registerList=$('#directorRecords',registerFrame);
  $('#directorNewEntry').onclick=()=>editEntry();
  if(category==='daily-attendance')$('#directorNewEntry').textContent=t('فتح سجل يوم','Ouvrir un registre journalier');
  $('#directorSyncEntries').onclick=async()=>{clearDirectorReads();await flushPending();if($('#directorRecords'))await openRegister()};
  try{
   try{
-   const result=await network('/api/director/registers?category='+encodeURIComponent(category));records=result.records||[];
+   const result=await network('/api/director/registers?category='+encodeURIComponent(category));if(!registerList.isConnected)return;
+   records=result.records||[];
    storeCachedRecords(category,records);const status=$('#directorSyncStatus');if(status)status.textContent=t('آخر تحديث من الخادم: ','Dernière actualisation : ')+new Date(result._directorFetchedAt||Date.now()).toLocaleTimeString(lang()?'fr':'ar',{hour:'2-digit',minute:'2-digit'})
   }catch(error){
+   if(!registerList.isConnected)return;
    const cached=readCachedRecords(category);
    records=cached||[];const status=$('#directorSyncStatus');if(status)status.textContent=t('تعذر الاتصال بالخادم؛ لم تُؤكّد المزامنة.','Serveur indisponible ; synchronisation non confirmée.');
    if(!cached)message(t('الاتصال غير متاح؛ القيود الجديدة محفوظة على هذا الجهاز إن وجدت.','Connexion indisponible ; les nouvelles entrées restent sur cet appareil.'),true)
   }
-  if(currentCategory!==category||!$('#directorRecords'))return;
+  if(currentCategory!==category||!registerList.isConnected)return;
   const entries=(await pendingEntries().catch(()=>[])).filter(x=>x.payload?.category===category);
+  if(currentCategory!==category||!registerList.isConnected)return;
   const pendingHtml=entries.map(item=>'<article class="director-record director-pending"><div><b>'+esc(item.payload.subject)+'</b><small>'+t('محفوظ على الجهاز — بانتظار المزامنة','Enregistré sur cet appareil — en attente de synchronisation')+'</small></div></article>').join('');
   const savedHtml=records.map(x=>'<article class="director-record"><div><b>'+esc(x.subject)+'</b><small>'+esc(String(x.record_date).slice(0,10))+' · '+esc(x.reference||'—')+'</small></div><button data-director-edit="'+esc(x.id)+'" type="button">'+t('تعديل','Modifier')+'</button><button class="director-delete" data-director-delete="'+esc(x.id)+'" type="button">'+t('حذف','Supprimer')+'</button><button data-director-print="'+esc(x.id)+'" type="button">'+t('طباعة / PDF','Imprimer / PDF')+'</button></article>').join('');
   $('#directorRecords').innerHTML=pendingHtml+savedHtml||'<div class="director-empty director-empty-register"><span class="director-empty-symbol" aria-hidden="true">'+directorIcon('bookmark',27)+'</span><h2>'+t('لا توجد قيود بعد','Aucune entrée pour le moment')+'</h2><p>'+t('ابدأ بإضافة أول قيد، وسيظهر هنا مع خيارات التعديل والطباعة.','Ajoutez une première entrée : elle apparaîtra ici avec les options de modification et d’impression.')+'</p><button id="directorEmptyAdd" class="director-primary" type="button">'+directorIcon('plus',18)+t('إضافة أول قيد','Ajouter la première entrée')+'</button></div>';
   if(records.length||entries.length){
    const container=$('#directorRecords'),search=document.createElement('label');search.className='director-search';
-   search.innerHTML='<span>'+t('البحث في السجلات المحمّلة','Rechercher dans les entrées chargées')+'</span><input type="search" id="directorRecordSearch" placeholder="'+t('الاسم أو المرجع أو بيانات السجل','Nom, référence ou contenu')+'"><small id="directorSearchCount" role="status"></small>';
+   search.innerHTML='<span>'+t('البحث في السجلات المحمّلة','Rechercher dans les entrées chargées')+'</span><input type="search" id="directorRecordSearch" placeholder="'+t('الاسم أو المرجع أو بيانات السجل','Nom, référence ou contenu')+'"><input type="date" id="directorRecordDate" aria-label="'+t('تاريخ القيد','Date de l’entrée')+'"><small id="directorSearchCount" role="status"></small>';
    container.before(search);
    const cards=$$('.director-record',container),data=[...entries.map(x=>x.payload),...records];
-   const update=()=>{const query=$('#directorRecordSearch').value.trim().toLocaleLowerCase();let count=0;
-    cards.forEach((card,i)=>{const row=data[i];const hay=[row.subject,row.reference,...Object.values(row.details||{}).filter(v=>typeof v==='string'),...(row.details?.staff||[]).map(r=>r.name)].join(' ').toLocaleLowerCase();card.hidden=!!query&&!hay.includes(query);if(!card.hidden)count++});
+   const update=()=>{const query=$('#directorRecordSearch').value.trim().toLocaleLowerCase();const date=$('#directorRecordDate').value;let count=0;
+    cards.forEach((card,i)=>{const row=data[i];const hay=[row.subject,row.reference,...Object.values(row.details||{}).filter(v=>typeof v==='string'),...(row.details?.staff||[]).map(r=>r.name)].join(' ').toLocaleLowerCase();card.hidden=(!!query&&!hay.includes(query))||(!!date&&String(row.record_date||row.recordDate||'').slice(0,10)!==date);if(!card.hidden)count++});
     $('#directorSearchCount').textContent=t('السجلات الظاهرة: ','Entrées affichées : ')+count+' / '+cards.length;
-   };$('#directorRecordSearch').oninput=update;update();
+   };$('#directorRecordSearch').oninput=update;$('#directorRecordDate').oninput=update;update();
   }
   $('#directorEmptyAdd')?.addEventListener('click',()=>editEntry());
   if(category==='daily-attendance'&&$('#directorEmptyAdd'))$('#directorEmptyAdd').textContent=t('إنشاء سجل حضور الجميع','Créer le registre collectif');
@@ -432,12 +622,12 @@ async function editStaffAttendance(existing=null,selectedDate=null){
  const render=()=>{
   $('#staffRows').innerHTML=staff.map(r=>'<tr data-key="'+esc(r.key)+'"><td><input data-field="name" aria-label="'+t('اسم المعلم','Nom')+'" required maxlength="160" value="'+esc(r.name)+'"></td><td><select data-field="status" aria-label="'+t('حالة الحضور','Présence')+'" required><option value="">'+t('اختر','Choisir')+'</option>'+Object.entries(staffStatuses).map(([key,pair])=>'<option value="'+key+'"'+(r.status===key?' selected':'')+'>'+t(...pair)+'</option>').join('')+'</select></td><td><input data-field="time" aria-label="'+t('وقت الحضور','Heure')+'" type="time" value="'+esc(r.time)+'"></td><td><input data-field="notes" aria-label="'+t('ملاحظات','Observations')+'" maxlength="300" value="'+esc(r.notes)+'"></td><td><button type="button" data-remove>'+t('حذف','Retirer')+'</button></td></tr>').join('');
   $('#staffCount').textContent=t('عدد المعلمين: ','Enseignants : ')+staff.length;
-  $$('[data-remove]',form).forEach(b=>b.onclick=()=>{if(busy)return;staff=read().filter(r=>r.key!==b.closest('tr').dataset.key);dirty=true;render()});
+  $$('[data-remove]',form).forEach(b=>b.onclick=()=>{if(busy)return;staff=read().filter(r=>r.key!==b.closest('tr').dataset.key);dirty=true;form.dataset.dirty='true';render()});
  };
  render();form.addEventListener('input',e=>{if(e.target.id!=='staffDate')dirty=true});
  $('#staffDate').onchange=()=>{const next=$('#staffDate').value;if(!next)return;if(dirty&&!confirm(t('تغيير اليوم دون حفظ التعديلات؟','Changer de date sans enregistrer ?'))){$('#staffDate').value=date;return}void editStaffAttendance(null,next)};
- $('#staffAdd').onclick=()=>{staff=read();if(staff.length>=200){message(t('الحد الأقصى 200 معلم في السجل.','Maximum de 200 enseignants.'),true);return}staff.push({key:'manual:'+crypto.randomUUID(),name:'',status:'',time:'',notes:''});dirty=true;render();$$('[data-field="name"]',form).at(-1)?.focus()};
- $('#staffImport').onclick=async()=>{try{const m=(await network('/api/director/members')).members||[];if(!form.isConnected)return;staff=read();for(const x of m)if(!staff.some(r=>r.key==='user:'+x.user_id))staff.push({key:'user:'+x.user_id,name:x.name||'',status:'',time:'',notes:''});dirty=true;render()}catch(e){message(err(e),true)}};
+ $('#staffAdd').onclick=()=>{staff=read();if(staff.length>=200){message(t('الحد الأقصى 200 معلم في السجل.','Maximum de 200 enseignants.'),true);return}staff.push({key:'manual:'+crypto.randomUUID(),name:'',status:'',time:'',notes:''});dirty=true;form.dataset.dirty='true';render();$$('[data-field="name"]',form).at(-1)?.focus()};
+ $('#staffImport').onclick=async()=>{try{const m=(await network('/api/director/members')).members||[];if(!form.isConnected)return;staff=read();for(const x of m)if(!staff.some(r=>r.key==='user:'+x.user_id))staff.push({key:'user:'+x.user_id,name:x.name||'',status:'',time:'',notes:''});dirty=true;form.dataset.dirty='true';render()}catch(e){message(err(e),true)}};
  form.onsubmit=async e=>{
   e.preventDefault();if(busy)return;staff=read();if(!staff.length||staff.length>200){message(t('أضف من 1 إلى 200 معلم.','Ajoutez entre 1 et 200 enseignants.'),true);return}
   busy=true;const controls=$$('input,select,button',form);controls.forEach(c=>c.disabled=true);
@@ -468,7 +658,7 @@ function staffLink(user){
  }
 }
 window.NataijiDirector={
- activate(next){if(next?.profileType==='director'&&next?.role==='admin'){user=next;void dashboard();return true}hide();return false},
+ activate(next){if(next?.profileType==='director'&&next?.role==='admin'){if(user?.id!==next.id){institution=null;overview=null;records=[];clearDirectorReads()}user=next;void dashboard();return true}hide();return false},
  staffLink,joinInstitution
 };
 })();

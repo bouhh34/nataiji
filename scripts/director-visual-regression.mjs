@@ -5,8 +5,8 @@ import fs from 'node:fs';
 const read=path=>fs.readFileSync(new URL('../'+path,import.meta.url),'utf8');
 const html=read('public/index.html'),sw=read('public/sw.js'),css=read('public/director-v1.css'),js=read('public/director-v1.js');
 
-test('the original director theme, not the premium redesign, loads on web and Android offline',()=>{
- for(const asset of ['director-v1.css?v=10','director-v1.js?v=16']){
+test('the director theme loads on web and Android offline',()=>{
+ for(const asset of ['director-v1.css?v=11','director-v1.js?v=17']){
   assert.ok(html.includes('/'+asset),'index missing '+asset);
   assert.ok(sw.includes('/'+asset),'offline shell missing '+asset);
  }
@@ -14,13 +14,14 @@ test('the original director theme, not the premium redesign, loads on web and An
  assert.doesNotMatch(sw,/director-premium-v1\.css/);
  assert.match(sw,/nataiji-shell-v\d+/);
 });
-test('the classic large register cards and original dashboard are restored',()=>{
- assert.match(css,/\.director-card\{[^}]*min-height:130px/);
+test('compact cards and a dedicated register tab use the director theme',()=>{
+ assert.match(css,/\.director-app \.director-card\{[^}]*min-height:84px/);
  assert.match(css,/\.director-welcome\{/);
  assert.match(css,/\.director-stats\{/);
  assert.match(css,/\.director-top\{/);
  assert.match(js,/class="director-welcome"/);
- assert.match(js,/class="director-tools"/);
+ assert.match(js,/class="director-bottom-nav"/);
+ assert.match(js,/data-stat-tab/);
  assert.match(js,/class="director-card"/);
  assert.match(js,/<b>'\+t\(ar,fr\)\+'<\/b>/);
  assert.doesNotMatch(js,/class="director-card-arrow"/);
@@ -31,12 +32,12 @@ test('meaningful local SVG icons remain for all 14 registers without external fo
  assert.match(js,/directorIcon\(graphic,23\)/);
  assert.match(js,/stroke="currentColor"/);
  assert.match(js,/aria-disabled="true"/);
- assert.match(js,/health\.has\(currentCategory\)/);
+ assert.match(js,/health\.has\(key\)/);
 });
-test('school level routing and administrative features survive the presentation rollback',()=>{
+test('school level routing and administrative features remain available across director tabs',()=>{
  assert.match(js,/function directorTeachingAreaLabel\(/);
  assert.match(js,/institution\.level==='middle'\|\|institution\.level==='secondary'/);
- assert.match(js,/window\.NataijiProfessor\.openDirector\(user\)/);
+ assert.match(js,/window\.NataijiProfessor\.openDirector\(user,view,classId\)/);
  assert.match(js,/window\.NataijiDirectorOutbox/);
  assert.match(js,/function printDirectorRecord\(/);
  assert.match(css,/@media\(max-width:420px\)/);
@@ -46,13 +47,13 @@ test('school level routing and administrative features survive the presentation 
 test('every director subpage offers visible RTL-aware navigation without changing the homepage',()=>{
  assert.match(js,/function frame\(title,contents,options=\{\}\)/);
  assert.match(js,/id="directorBack"/);
- assert.match(js,/options\.backAction\?options\.backAction\(\):void dashboard\(\)/);
+ assert.match(js,/options\.backAction\?options\.backAction\(\):openTab\(activeTab\)/);
  assert.match(js,/directorTeachingAreaLabel\(\)/);
  assert.match(js,/class="director-empty director-empty-register"/);
  assert.match(js,/id="directorEmptyAdd"/);
  assert.match(js,/\{home:true\}/);
  assert.match(css,/\.director-app \.director-back\{/);
- assert.match(css,/\.director-app\.director-subpage \.director-wrap>h1\{/);
+ assert.match(css,/\.director-page-heading\{/);
  assert.match(css,/\.director-app \.director-empty-register\{/);
  assert.match(css,/@media\(max-width:540px\)/);
 });
@@ -84,4 +85,51 @@ test('director record actions present edit, delete, and PDF in that order',()=>{
  assert.ok(row.indexOf('data-director-delete')<row.indexOf('data-director-print'));
  assert.match(js,/confirm\(t\('حذف هذا السجل من القائمة؟'/);
  assert.ok(js.includes("$('[data-director-delete]').forEach"));
+});
+
+test('director navigation keeps records separate, guards an unsaved form and changes language',async()=>{
+ const {JSDOM}=await import('jsdom');
+ const dom=new JSDOM('<html lang="ar" dir="rtl"><body></body></html>',{url:'https://nataiji.test',runScripts:'outside-only'});
+ const {window}=dom;
+ try{
+  const actor={id:'director-test',name:'QA Director',profileType:'director',role:'admin'};
+  const institution={id:'school-test',director_user_id:actor.id,name:'مؤسسة اختبار',level:'middle',academic_year:'2026-2027'};
+  window.api=async url=>{
+   if(url==='/api/director/overview')return {institution,memberCount:2,classCount:1,studentCount:4,registerCounts:{},classDirectory:[{id:'qa-class',name:'2AS'}]};
+   if(url.startsWith('/api/director/registers?'))return {records:[]};
+   throw Error('Unexpected request '+url);
+  };
+  window.currentUser=actor;
+  window.confirm=()=>false;
+  window.eval(js);
+  assert.equal(window.NataijiDirector.activate(actor),true);
+  const tick=()=>new Promise(resolve=>setImmediate(resolve));
+  await tick();
+  const q=selector=>window.document.querySelector(selector);
+  assert.equal(window.document.querySelectorAll('[data-director-tab]').length,5);
+  assert.equal(window.document.querySelectorAll('[data-stat-tab]').length,4);
+  assert.equal(q('[data-director-register]'),null);
+  q('[data-director-tab="classes"]').click();
+  assert.match(q('.director-member').textContent,/2AS/);
+  q('[data-director-tab="records"]').click();
+  assert.equal(window.document.querySelectorAll('[data-director-register]').length,14);
+  q('[data-director-register="model-lessons"]').click();
+  await tick();
+  q('#directorNewEntry').click();
+  q('#directorRecordForm input').dispatchEvent(new window.Event('input',{bubbles:true}));
+  q('#directorHome').click();
+  assert.ok(q('#directorRecordForm'),'cancelled navigation must preserve the unsaved form');
+  window.confirm=()=>true;
+  q('[data-director-tab="more"]').click();
+  q('#directorLanguage').click();
+  assert.equal(window.document.documentElement.dir,'ltr');
+  assert.equal(q('.director-page-heading h1').textContent,'Plus');
+  q('#directorSettings').click();
+  const region=q('[name=region]'),district=q('[name=district]');
+  assert.equal(region.options.length,16);
+  region.value='نواكشوط الغربية';
+  region.dispatchEvent(new window.Event('change'));
+  assert.ok([...district.options].some(option=>option.textContent==='Tevragh Zeina'));
+  assert.ok(![...district.options].some(option=>option.textContent==='Teyaret'));
+ }finally{window.close()}
 });
