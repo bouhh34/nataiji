@@ -40,7 +40,7 @@ export async function initDirectorSchema(pool) {
  await pool.query("CREATE INDEX IF NOT EXISTS nataiji_director_audit_lookup_idx ON nataiji_director_audit(institution_id,occurred_at DESC)");
 }
 
-export function mountDirectorRoutes(app,{auth,getPool,loadMember=async()=>null}) {
+export function mountDirectorRoutes(app,{auth,getPool,loadMember=async()=>null,inviteRate=(_req,_res,next)=>next()}) {
  function db(req,res,next){if(!getPool())return res.status(503).json({error:'durable_storage_required'});next()}
  const requireDirector=(req,res,next)=>req.user?.role==='admin' && req.user?.profileType==='director'
   ?next():res.status(403).json({error:'director_required'});
@@ -76,21 +76,47 @@ export function mountDirectorRoutes(app,{auth,getPool,loadMember=async()=>null})
  }));
  app.get('/api/director/overview',auth,requireDirector,db,wrap(ownInstitution),wrap(async(req,res)=>{
   const id=req.directorInstitution.id,pool=getPool();
-  const [members,registers]=await Promise.all([
+  const primary=req.directorInstitution.level==='primary';
+  const [members,registers,classes,pupils]=await Promise.all([
    pool.query('SELECT count(*)::int AS total FROM nataiji_director_memberships WHERE institution_id=$1',[id]),
-   pool.query('SELECT category,count(*)::int AS total FROM nataiji_director_registers WHERE institution_id=$1 AND deleted_at IS NULL GROUP BY category',[id])]);
-  res.json({ok:true,institution:req.directorInstitution,memberCount:members.rows[0]?.total||0,registerCounts:Object.fromEntries(registers.rows.map(x=>[x.category,x.total]))});
+   pool.query('SELECT category,count(*)::int AS total FROM nataiji_director_registers WHERE institution_id=$1 AND deleted_at IS NULL GROUP BY category',[id]),
+   primary?pool.query('SELECT data FROM nataiji_structure WHERE school_id=$1',[id]):
+    pool.query('SELECT data FROM nataiji_professor_profiles WHERE user_id=$1',[req.user.id]),
+   primary?pool.query('SELECT count(*)::int AS total FROM nataiji_pupils WHERE school_id=$1',[id]):null]);
+  const savedClasses=classes.rows[0]?.data?.classes;
+  const classRows=Array.isArray(savedClasses)?savedClasses:[];
+  const classCount=classRows.length;
+  const classDirectory=classRows.map(row=>({id:clean(row?.id,160),name:clean(row?.name||row?.code,160)})).filter(row=>row.id&&row.name);
+  const studentCount=primary?(pupils.rows[0]?.total||0):classRows.reduce((sum,row)=>sum+(Array.isArray(row?.students)?row.students.length:0),0);
+  res.json({ok:true,institution:req.directorInstitution,classCount,studentCount,classDirectory,memberCount:members.rows[0]?.total||0,registerCounts:Object.fromEntries(registers.rows.map(x=>[x.category,x.total]))});
+ }));
+ app.get('/api/director/invitations',auth,requireDirector,db,wrap(ownInstitution),wrap(async(req,res)=>{
+  const result=await getPool().query(
+   'SELECT id,expires_at,accepted_at,revoked_at FROM nataiji_director_invites WHERE institution_id=$1 ORDER BY expires_at DESC, id DESC LIMIT 100',
+   [req.directorInstitution.id]);
+  res.json({ok:true,invitations:result.rows.map(row=>({
+   id:row.id,expiresAt:row.expires_at,
+   status:row.revoked_at?'revoked':row.accepted_at?'used':new Date(row.expires_at)<=new Date()?'expired':'active'
+  }))});
+ }));
+ app.delete('/api/director/invitations/:id',auth,requireDirector,db,wrap(ownInstitution),wrap(async(req,res)=>{
+  const result=await getPool().query(
+   'UPDATE nataiji_director_invites SET revoked_at=now() WHERE id::text=$1 AND institution_id=$2 AND accepted_by IS NULL AND revoked_at IS NULL AND expires_at>now()',
+   [req.params.id,req.directorInstitution.id]);
+  if(!result.rowCount)return res.status(409).json({error:'invitation_unavailable'});
+  res.json({ok:true});
  }));
  app.post('/api/director/invitations',auth,requireDirector,db,wrap(ownInstitution),wrap(async(req,res)=>{
-  const code='DIR-'+crypto.randomBytes(16).toString('hex').toUpperCase(),id=crypto.randomUUID();
+  const code='NAT-'+crypto.randomBytes(16).toString('base64url'),id=crypto.randomUUID();
   await getPool().query("INSERT INTO nataiji_director_invites(id,institution_id,code_hash,created_by,expires_at) VALUES($1,$2,$3,$4,now()+interval '7 days')",[id,req.directorInstitution.id,sha(code),req.user.id]);
   res.status(201).json({ok:true,code,expiresInDays:7}); // Show secret once.
  }));
- app.post('/api/director/invitations/accept',auth,db,wrap(async(req,res)=>{
+ app.post('/api/director/invitations/accept',auth,inviteRate,db,wrap(async(req,res)=>{
   const role=req.user?.profileType;
   if(!['teacher','professor'].includes(role))return res.status(403).json({error:'staff_account_required'});
-  const code=clean(req.body?.code,80).toUpperCase();
-  if(!/^DIR-[A-F0-9]{32}$/.test(code))return res.status(400).json({error:'invalid_invitation'});
+  const input=clean(req.body?.code,80);
+  const code=/^DIR-/i.test(input)?input.toUpperCase():input;
+  if(!/^(?:DIR-[A-F0-9]{32}|NAT-[A-Za-z0-9_-]{22})$/.test(code))return res.status(400).json({error:'invalid_invitation'});
   const pool=getPool(),client=await pool.connect();
   try{
    await client.query('BEGIN');
@@ -136,6 +162,11 @@ export function mountDirectorRoutes(app,{auth,getPool,loadMember=async()=>null})
  app.delete('/api/director/membership/:institutionId',auth,db,wrap(async(req,res)=>{
   await getPool().query('DELETE FROM nataiji_director_memberships WHERE institution_id=$1 AND user_id=$2',[req.params.institutionId,req.user.id]);
   res.json({ok:true});
+ }));
+ app.get('/api/director/registers/export',auth,requireDirector,db,wrap(ownInstitution),wrap(async(req,res)=>{
+  const rows=await getPool().query("SELECT id,category,academic_year,record_date,reference,subject,details,version FROM nataiji_director_registers WHERE institution_id=$1 AND deleted_at IS NULL AND category NOT IN ('teacher-health','student-health') ORDER BY record_date DESC,id",[req.directorInstitution.id]);
+  res.set('Cache-Control','no-store');
+  res.json({ok:true,records:rows.rows});
  }));
  app.get('/api/director/registers',auth,requireDirector,db,wrap(ownInstitution),wrap(async(req,res)=>{
   const category=clean(req.query.category,40),limit=Math.min(100,Math.max(1,Number(req.query.limit)||30));

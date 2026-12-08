@@ -216,6 +216,10 @@ function modal(title,body){
  const previous=document.activeElement,w=document.createElement('div');w.className='professor-modal';
  w.innerHTML=`<div class="professor-modal-card" role="dialog" aria-modal="true" aria-labelledby="profDialogTitle"><header><h2 id="profDialogTitle">${esc(title)}</h2><button type="button" class="professor-x" aria-label="${esc(tr('إغلاق','Fermer'))}">×</button></header><div class="professor-modal-body">${body}</div></div>`;document.body.appendChild(w);
  const close=()=>{w.remove();if(previous?.isConnected)previous.focus()};q('.professor-x',w).onclick=close;w.onclick=e=>{if(e.target===w)close()};
+ if(professorUser?.profileType==='director'){
+  w.addEventListener('input',()=>{w.dataset.directorDirty='true'});
+  w.addEventListener('change',()=>{w.dataset.directorDirty='true'});
+ }
  w.addEventListener('keydown',e=>{if(e.key==='Escape'){e.preventDefault();close()}if(e.key==='Tab'){const controls=qa('button:not([disabled]),a[href],input:not([disabled]),select:not([disabled]),textarea:not([disabled])',w).filter(x=>!x.hidden&&x.getClientRects().length),first=controls[0],last=controls.at(-1);if(e.shiftKey&&document.activeElement===first){e.preventDefault();last?.focus()}else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first?.focus()}}});q('.professor-x',w).focus();return{wrap:w,close}
 }
 let gradeJournal=null,confirmedProfile=null,syncError=null,syncRetry=0;
@@ -481,7 +485,7 @@ function renderCurrent(){
  if(currentView==='more')return renderMore();
  if(currentView==='backup')return reviewGradeDrafts(true);
  if(currentView.startsWith('results:')){const [,mode,id,period]=currentView.split(':');return renderResults(id,Number(period)||1,mode)}
- if(currentView.startsWith('class:'))return openClass(currentView.slice(6));
+ if(currentView.startsWith('class:')){const id=currentView.slice(6);return classById(id)?openClass(id):renderClasses()}
  if(currentView.startsWith('grade:')){const [,id,term]=currentView.split(':');return openGrades(id,Number(term)||1)}
  return renderHome()
 }
@@ -1637,7 +1641,7 @@ function chooseAccountType(user){
  hideLegacy();const el=root();el.innerHTML=`<div class="professor-choice"><div class="professor-choice-card"><img src="/nataiji-brand-mark.png" width="76" height="76" alt=""><small>${tr('إعداد الحساب لأول مرة','Configuration initiale')}</small><h1>${tr('كيف ستستخدم نتائجي؟','Comment utiliserez-vous Nataiji ?')}</h1><p>${tr('اختر مرة واحدة نوع حسابك. نظام المعلمين الحالي يبقى كما هو.','Choisissez une seule fois votre type de compte. Le système actuel des enseignants reste inchangé.')}</p><div class="professor-choice-grid"><button data-profile-type="teacher"><span>👨‍🏫</span><b>${tr('معلم','Enseignant')}</b><small>${tr('النظام الحالي للأقسام والفصول والنتائج','Système actuel des classes, trimestres et résultats')}</small></button><button data-profile-type="professor" class="featured"><span>🎓</span><b>${tr('أستاذ','Professeur')}</b><small>${tr('عدة مواد وأقسام، اختبار واحد وامتحان واحد لكل فصل','Plusieurs matières/classes, une interrogation et une composition par trimestre')}</small></button><button data-profile-type="director"><span>🏫</span><b>${tr('مدير','Directeur')}</b><small>${tr('إدارة المؤسسات والسجلات مع ربط المعلمين اختيارياً','Gestion scolaire avec association facultative')}</small></button></div><p class="professor-choice-msg"></p></div></div>`;
  qa('[data-profile-type]',el).forEach(b=>b.onclick=async()=>{qa('[data-profile-type]',el).forEach(x=>x.disabled=true);const type=b.dataset.profileType,msg=q('.professor-choice-msg',el);try{const r=await api('/api/account/profile-type',{method:'POST',body:JSON.stringify({type})});currentUser=r.user;if(type==='director')return window.NataijiDirector?.activate?.(r.user);window.NataijiDirector?.staffLink?.(r.user);if(type==='professor')return renderProfessor(r.user);showLegacy();return startApp()}catch{msg.textContent=tr('تعذر حفظ الاختيار. أعد المحاولة.','Impossible d’enregistrer le choix. Réessayez.');qa('[data-profile-type]',el).forEach(x=>x.disabled=false)}});return true
 }
-async function renderProfessor(user){
+async function renderProfessor(user,initialView='home'){
  professorUser=user;gradeJournal=new NataijiGradeJournal(localStorage,user.id);syncError=null;syncProfessorLanguage();hideLegacy();
  const el=root();
  el.innerHTML=`<div class="professor-loading"><img src="/nataiji-brand-mark.png" width="64" height="64" alt=""><p>${tr('جاري تجهيز فضاء الأستاذ…','Préparation de l’espace professeur…')}</p></div>`;
@@ -1648,15 +1652,16 @@ async function renderProfessor(user){
    if(!saved?.profile||!Array.isArray(saved.profile.classes))return false;
    confirmedProfile=normalize(saved.profile);profile=normalize(saved.profile);
    links=saved.classLinks||{};if(saved.catalog?.levels)academicCatalog=saved.catalog;
-   overlayDrafts();currentView='home';renderHome();updateSyncStatus();return true
+   overlayDrafts();currentView=initialView;renderCurrent();updateSyncStatus();return true
   }catch{return false}
  }
  if(window.__nataijiOfflineActive&&offlineProfile())return;
  try{
-  await refreshProfile();currentView='home';renderHome();
+  await refreshProfile();if(professorUser!==user)return;currentView=initialView;renderCurrent();
   if(needsProfessorOnboarding())openSettings(true);
   if(gradeJournal.rows.size)void flushGradeAutosave()
  }catch(error){
+  if(professorUser!==user)return;
   if((!error?.status||[502,503,504].includes(error.status))&&offlineProfile()){window.__nataijiOfflineActive=true;updateSyncStatus();return}
   el.innerHTML=`<div class="professor-loading"><h2>${tr('تعذر تحميل حساب الأستاذ','Impossible de charger le compte professeur')}</h2><button class="primary" onclick="location.reload()">${tr('إعادة المحاولة','Réessayer')}</button></div>`
  }
@@ -1667,12 +1672,17 @@ async function logout(){
  window.NataijiOfflineResume?.clear();professorUser=null;currentUser=null;location.reload()
 }
 window.NataijiProfessor={activate(user){if(user?.needsProfileChoice===true)return chooseAccountType(user);if(user?.role==='professor'||user?.profileType==='professor')return renderProfessor(user);return false},
- openDirector(user){
+ openDirector(user,view,classId){
   if(user?.profileType!=='director'||user?.role!=='admin')return false;
-  root().removeAttribute('hidden');return renderProfessor(user)
+  root().removeAttribute('hidden');
+  const initialView=view==='students'&&classId?'class:'+classId:['students','grades','reports','backup'].includes(view)?view:'home';
+  return renderProfessor(user,initialView)
  },
  leaveToDirector(){
   if(gradeJournal?.rows.size&&!confirm(tr('توجد مسودات نتائج لم تُزامن بعد. ستبقى محفوظة على هذا الجهاز عند العودة. هل تريد الرجوع للإدارة؟','Des brouillons de notes restent sur cet appareil. Retourner à la direction ?')))return false;
+  const dialogs=qa('.professor-modal');
+  if(dialogs.some(dialog=>dialog.dataset.directorDirty==='true')&&!confirm(tr('توجد تعديلات في النافذة المفتوحة لم تُحفظ. هل تريد الرجوع؟','La fenêtre ouverte contient des modifications non enregistrées. Revenir à la direction ?')))return false;
+  dialogs.forEach(dialog=>dialog.remove());
   if(gradeSaveTimer){clearTimeout(gradeSaveTimer);gradeSaveTimer=null}
   professorUser=null;showLegacy();return true
  },

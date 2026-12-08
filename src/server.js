@@ -1665,7 +1665,7 @@ mountFamilyRoutes(app,{auth,ownerOnly,getPool:()=>pool,loadProfessorProfile,assi
     return s
   }
 });
-mountDirectorRoutes(app,{auth,getPool:()=>pool,loadMember:async id=>{const raw=await storeGet(userKey(id));try{return raw?JSON.parse(raw):null}catch{return null}}});
+mountDirectorRoutes(app,{auth,inviteRate:rateLimit('director-invite-accept',20,15*60*1000),getPool:()=>pool,loadMember:async id=>{const raw=await storeGet(userKey(id));try{return raw?JSON.parse(raw):null}catch{return null}}});
 mountDirectorTimetableRoutes(app,{auth,getPool:()=>pool,getProfessorClasses:async id=>(await loadProfessorProfile(id)).classes});
 app.use('/api',(_req,res)=>res.status(404).json({error:'not_found'}));
 app.use(staticDelivery(path.join(__dirname,'../public')));

@@ -41,11 +41,22 @@ await director.call('/api/director/timetables/'+encodeURIComponent(otherClassKey
 assert.equal((await director.call('/api/director/timetables')).timetables.length,1);
 await director.call('/api/director/timetables/'+encodeURIComponent(timetableKey),'PUT',{className:'الأولى أ',expectedVersion:0,entries:[]},409);
 const code=(await director.call('/api/director/invitations','POST',{},201)).code;
+assert.match(code,/^NAT-[A-Za-z0-9_-]{22}$/);
+const priorInvites=(await director.call('/api/director/invitations')).invitations;
+const revoked=(await director.call('/api/director/invitations','POST',{},201)).code;
+const invitations=(await director.call('/api/director/invitations')).invitations;
+assert.ok(invitations.every(row=>row.status==='active'&&!row.code&&!row.code_hash));
+const newest=invitations.find(row=>!priorInvites.some(prior=>prior.id===row.id));
+await director.call('/api/director/invitations/'+newest.id,'DELETE');
 const teacher=await account('Linked Teacher QA','teacher');
+await teacher.call('/api/director/invitations','GET',undefined,403);
+await teacher.call('/api/director/invitations/accept','POST',{code:revoked},409);
 await teacher.call('/api/director/invitations/accept','POST',{code});
 await teacher.call('/api/director/invitations/accept','POST',{code},409);
 assert.equal((await director.call('/api/director/members')).members[0].name,'Linked Teacher QA');
 await teacher.call('/api/director/registers','GET',undefined,403);
+await teacher.call('/api/director/registers/export','GET',undefined,403);
+assert.deepEqual((await director.call('/api/director/registers/export')).records.map(row=>row.id),[created.record.id]);
 // Primary directors and regular teachers must not gain professor endpoints.
 await director.call('/api/professor/catalog','GET',undefined,403);
 await teacher.call('/api/professor/catalog','GET',undefined,403);
@@ -65,15 +76,27 @@ try{
  const page=await context.newPage();
  await page.goto(base,{waitUntil:'domcontentloaded'});
  await page.locator('#nataijiDirectorRoot .director-welcome').waitFor({state:'visible',timeout:15000});
- assert.equal(await page.locator('[data-director-register]').count(),14);
+ assert.equal(await page.locator('[data-director-tab]').count(),5);
+ assert.equal(await page.locator('[data-stat-tab]').count(),4);
+ assert.equal(await page.locator('[data-director-register]').count(),0);
+ await page.locator('[data-director-tab="more"]').click();
+ await page.locator('#directorAccountSettings').click();
+ await page.locator('#directorDeleteAccount').click();
+ await page.locator('#deleteAccountPassword').waitFor({state:'visible'});
+ await page.locator('.power-actions .cancel').click();
+ await page.locator('[data-director-tab="more"]').click();
  assert.equal(await page.locator('#directorTeacherArea').count(),1);
  assert.match(await page.locator('#directorTeacherArea').innerText(),/مساحة المعلم/);
+ await page.locator('[data-director-tab="records"]').click();
+ assert.equal(await page.locator('[data-director-register]').count(),14);
  // Every register interior must provide an accessible back control and a useful empty state.
  await page.locator('[data-director-register="model-lessons"]').click();
  await page.locator('#directorEmptyAdd').waitFor({state:'visible'});
  assert.match(await page.locator('.director-empty-register').innerText(),/لا توجد قيود بعد/);
  assert.equal(await page.locator('#directorBack').isVisible(),true);
  await page.locator('#directorBack').click();
+ assert.equal(await page.locator('[data-director-register]').count(),14);
+ await page.locator('#directorHome').click();
  await page.locator('#nataijiDirectorRoot .director-welcome').waitFor({state:'visible'});
  assert.equal(await page.locator('#directorBack').count(),0);
  await page.locator('#directorTimetables').click();
@@ -95,6 +118,7 @@ try{
  assert.equal((await director.call('/api/director/timetables')).timetables[0].entries.length,2);
  await page.locator('#directorHome').click();
  await page.locator('#nataijiDirectorRoot .director-welcome').waitFor({state:'visible'});
+ await page.locator('[data-director-tab="records"]').click();
  await page.locator('[data-director-register="enrolment"]').click();
  await page.locator('[data-director-edit]').waitFor({state:'visible'});
  assert.equal(await page.locator('[data-director-print]').count(),1);
@@ -131,12 +155,16 @@ try{
   const screen=await staffContext.newPage();
   await screen.goto(base,{waitUntil:'domcontentloaded'});
   await screen.locator('#nataijiDirectorRoot .director-welcome').waitFor({state:'visible',timeout:15000});
+  await screen.locator('[data-director-tab="more"]').click();
   assert.match(await screen.locator('#directorTeacherArea').innerText(),new RegExp(expectedLabel));
   await screen.locator('#directorTeacherArea').click();
   await screen.locator('#nataijiProfessorRoot').waitFor({state:'visible',timeout:15000});
+  await screen.locator('#pv2School').waitFor({state:'visible',timeout:15000});
   assert.equal(await screen.locator('#directorReturnButton').count(),1);
   await screen.locator('#directorReturnButton').click();
+  assert.equal(await screen.locator('.professor-modal').count(),0);
   await screen.locator('#nataijiDirectorRoot .director-welcome').waitFor({state:'visible',timeout:15000});
+  await screen.locator('[data-director-tab="more"]').click();
   assert.match(await screen.locator('#directorTeacherArea').innerText(),/مساحة الأستاذ/);
   await staffContext.close();
  }
