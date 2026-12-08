@@ -55,6 +55,8 @@ await teacher.call('/api/director/invitations/accept','POST',{code});
 await teacher.call('/api/director/invitations/accept','POST',{code},409);
 assert.equal((await director.call('/api/director/members')).members[0].name,'Linked Teacher QA');
 await teacher.call('/api/director/registers','GET',undefined,403);
+await teacher.call('/api/director/registers/export','GET',undefined,403);
+assert.deepEqual((await director.call('/api/director/registers/export')).records.map(row=>row.id),[created.record.id]);
 // Primary directors and regular teachers must not gain professor endpoints.
 await director.call('/api/professor/catalog','GET',undefined,403);
 await teacher.call('/api/professor/catalog','GET',undefined,403);
@@ -77,6 +79,11 @@ try{
  assert.equal(await page.locator('[data-director-tab]').count(),5);
  assert.equal(await page.locator('[data-stat-tab]').count(),4);
  assert.equal(await page.locator('[data-director-register]').count(),0);
+ await page.locator('[data-director-tab="more"]').click();
+ await page.locator('#directorAccountSettings').click();
+ await page.locator('#directorDeleteAccount').click();
+ await page.locator('#deleteAccountPassword').waitFor({state:'visible'});
+ await page.locator('.power-actions .cancel').click();
  await page.locator('[data-director-tab="more"]').click();
  assert.equal(await page.locator('#directorTeacherArea').count(),1);
  assert.match(await page.locator('#directorTeacherArea').innerText(),/مساحة المعلم/);

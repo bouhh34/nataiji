@@ -6,7 +6,7 @@ const read=path=>fs.readFileSync(new URL('../'+path,import.meta.url),'utf8');
 const html=read('public/index.html'),sw=read('public/sw.js'),css=read('public/director-v1.css'),js=read('public/director-v1.js');
 
 test('the director theme loads on web and Android offline',()=>{
- for(const asset of ['director-v1.css?v=12','director-v1.js?v=17']){
+ for(const asset of ['director-v1.css?v=12','director-v1.js?v=18']){
   assert.ok(html.includes('/'+asset),'index missing '+asset);
   assert.ok(sw.includes('/'+asset),'offline shell missing '+asset);
  }

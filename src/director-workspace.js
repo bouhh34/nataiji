@@ -163,6 +163,11 @@ export function mountDirectorRoutes(app,{auth,getPool,loadMember=async()=>null,i
   await getPool().query('DELETE FROM nataiji_director_memberships WHERE institution_id=$1 AND user_id=$2',[req.params.institutionId,req.user.id]);
   res.json({ok:true});
  }));
+ app.get('/api/director/registers/export',auth,requireDirector,db,wrap(ownInstitution),wrap(async(req,res)=>{
+  const rows=await getPool().query("SELECT id,category,academic_year,record_date,reference,subject,details,version FROM nataiji_director_registers WHERE institution_id=$1 AND deleted_at IS NULL AND category NOT IN ('teacher-health','student-health') ORDER BY record_date DESC,id",[req.directorInstitution.id]);
+  res.set('Cache-Control','no-store');
+  res.json({ok:true,records:rows.rows});
+ }));
  app.get('/api/director/registers',auth,requireDirector,db,wrap(ownInstitution),wrap(async(req,res)=>{
   const category=clean(req.query.category,40),limit=Math.min(100,Math.max(1,Number(req.query.limit)||30));
   if(category&&!DIRECTOR_REGISTER_CATEGORIES.includes(category))return res.status(400).json({error:'invalid_register_category'});

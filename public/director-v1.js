@@ -149,6 +149,21 @@ async function pendingEntries(){
  if(!institution?.id||!user?.id)return [];
  return window.NataijiDirectorOutbox?.pending?.(user.id,institution.id)||[]
 }
+async function exportDirectorRecords(){
+ const ownerId=user.id,institutionId=institution.id;
+ const pending=await pendingEntries();
+ const offline=window.__nataijiOfflineActive||navigator.onLine===false;
+ const registers=offline?null:(await network('/api/director/registers/export')).records;
+ if(user?.id!==ownerId||institution?.id!==institutionId)return;
+ const records=registers??labels.flatMap(([category])=>readCachedRecords(category)||[]);
+ const backup={format:'nataiji-director-records-v1',institutionId,exportedAt:new Date().toISOString(),cachedOnly:offline,records,pending};
+ const url=URL.createObjectURL(new Blob([JSON.stringify(backup,null,2)],{type:'application/json'}));
+ const link=document.createElement('a');
+ link.href=url;
+ link.download='nataiji-registers-'+backup.exportedAt.slice(0,10)+'.json';
+ link.click();
+ setTimeout(()=>URL.revokeObjectURL(url),1000);
+}
 async function flushPending(){
  if(pendingSyncBusy||window.__nataijiOfflineActive||navigator.onLine===false||!institution?.id||!user?.id)return;
  if(!window.NataijiDirectorOutbox)return;
@@ -288,7 +303,7 @@ function morePage(){
    '<a href="/terms.html">'+t('شروط الاستخدام','Conditions d’utilisation')+'</a>'])+
   action('directorLogout',t('تسجيل الخروج','Déconnexion'),'logout'),{home:true});
  $('#directorSettings').onclick=institutionForm;
- $('#directorAccountSettings').onclick=()=>frame(t('إعدادات الحساب','Paramètres du compte'),'<p>'+esc(user.name)+'</p><a href="/delete-account.html">'+t('حذف الحساب','Supprimer le compte')+'</a>');
+ $('#directorAccountSettings').onclick=()=>frame(t('إعدادات الحساب','Paramètres du compte'),'<p>'+esc(user.name)+'</p>'+action('directorDeleteAccount',t('حذف الحساب','Supprimer le compte'),'settings'));
  $('#directorTeacherArea').onclick=()=>openTeacherArea();
  $('#directorSupport').onclick=()=>frame(t('الدعم والملاحظات','Support et commentaires'),
   '<div class="director-shortcuts"><a href="https://wa.me/22234280062" target="_blank" rel="noopener">WhatsApp</a>'+
@@ -298,7 +313,13 @@ function morePage(){
   const professorSpace=['middle','secondary'].includes(institution.level);
   frame(t('النسخ الاحتياطي والمزامنة','Sauvegarde et synchronisation'),
    '<div class="director-shortcuts">'+action('directorSyncNow',t('مزامنة السجلات','Synchroniser les registres'),'link')+
+   action('directorExportRecords',t('تنزيل نسخة من السجلات','Exporter les registres'),'list')+
    (professorSpace?action('directorGradeBackup',t('النسخة الاحتياطية ومسودات الدرجات','Sauvegarde et brouillons de notes'),'list'):'')+'</div>');
+  $('#directorExportRecords').onclick=async event=>{
+   const button=event.currentTarget;
+   button.disabled=true;
+   try{await exportDirectorRecords()}catch(error){message(err(error),true)}finally{button.disabled=false}
+  };
   $('#directorSyncNow').onclick=async()=>{await flushPending();await updateDirectorSync()};
   $('#directorGradeBackup')?.addEventListener('click',()=>openTeacherArea('backup'));
  };
