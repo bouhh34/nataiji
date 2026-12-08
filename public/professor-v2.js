@@ -325,10 +325,35 @@ function exportProfessorBackup(){
  const data={format:'nataiji-professor-backup',version:1,createdAt:new Date().toISOString(),userId:professorUser?.id,profile:structuredClone(profile),drafts:gradeJournal?.snapshot()||[]};
  const blob=new Blob([JSON.stringify(data,null,2)],{type:'application/json'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='Nataiji-backup-'+new Date().toISOString().slice(0,10)+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)
 }
-function reviewGradeDrafts(){
+function reviewGradeDrafts(asPage=false){
+ asPage=asPage===true;
+ const title=tr('النسخ الاحتياطي والمزامنة','Sauvegarde et synchronisation');
  const conflicts=syncError?.data?.conflicts||[],rows=gradeJournal?.snapshot()||[];
  const content=conflicts.map((c,i)=>{const row=rows.find(r=>r.studentId===c.studentId),a=row&&profile.assignments.find(x=>x.id===row.assignmentId),student=a&&classById(a.classId)?.students?.find(x=>String(x.id)===c.studentId);return row?`<article class="prof-draft-conflict"><b>${esc(profStudentName(student)||c.studentId)}</b><p>${tr('على الخادم','Sur le serveur')}: ${esc(c.current.test||'—')} / ${esc(c.current.exam||'—')}</p><p>${tr('مسودتك','Votre brouillon')}: ${esc(row.value.test||'—')} / ${esc(row.value.exam||'—')}</p><div><button data-draft-server="${i}">${tr('اعتماد الخادم','Garder le serveur')}</button><button data-draft-local="${i}">${tr('اعتماد مسودتي','Garder mon brouillon')}</button></div></article>`:''}).join('');
- const m=modal(tr('حماية مسودات الدرجات','Protéger les brouillons'),`<p>${tr('مسوداتك محفوظة لهذا الحساب على هذا الجهاز. صدّر نسخة قبل حذف بيانات المتصفح أو التطبيق.','Les brouillons sont conservés pour ce compte sur cet appareil. Exportez une copie avant d’effacer les données du navigateur ou de l’application.')}</p>${content||`<p>${esc(syncError?.status===401||syncError?.status===403?tr('أعد تسجيل الدخول للمزامنة.','Reconnectez-vous pour synchroniser.'):tr('تعذر إرسال المسودات. تحقق من اتصالك ومن بقاء القسم والتلاميذ في حسابك.','Envoi impossible. Vérifiez la connexion et la présence de la classe et des élèves.'))}</p>`}<label class="prof-backup-import">${tr('استرجاع مسودات من نسخة نتائجي','Restaurer des brouillons Nataiji')}<input type="file" id="profImportDrafts" accept="application/json,.json"></label><p id="profImportMessage" role="status"></p><button class="primary" id="profExportDrafts">${tr('تنزيل نسخة احتياطية','Télécharger une sauvegarde')}</button>`);
+ const body=`<p>${tr('مسوداتك محفوظة لهذا الحساب على هذا الجهاز. صدّر نسخة قبل حذف بيانات المتصفح أو التطبيق.','Les brouillons sont conservés pour ce compte sur cet appareil. Exportez une copie avant d’effacer les données du navigateur ou de l’application.')}</p>${content||`<p>${esc(syncError?.status===401||syncError?.status===403?tr('أعد تسجيل الدخول للمزامنة.','Reconnectez-vous pour synchroniser.'):syncError?tr('تعذر إرسال المسودات. تحقق من الاتصال.','Envoi impossible. Vérifiez la connexion.'):rows.length?tr('مسودات بانتظار المزامنة.','Brouillons en attente de synchronisation.'):tr('لا توجد مسودات بانتظار المزامنة.','Aucun brouillon en attente.'))}</p>`}<label class="prof-backup-import">${tr('استرجاع مسودات من نسخة نتائجي','Restaurer des brouillons Nataiji')}<input type="file" id="profImportDrafts" accept="application/json,.json"></label><p id="profImportMessage" role="status"></p><button class="primary" id="profExportDrafts">${tr('تنزيل نسخة احتياطية','Télécharger une sauvegarde')}</button>`;
+ let m;
+ if(asPage){
+  currentView='backup';const el=root();
+  el.innerHTML=`<div class="professor-shell prof-more-compact">${topbar()}
+   <button type="button" class="prof-back-inline" id="profBackupBack">‹ ${tr('المزيد','Plus')}</button><h1>${title}</h1>
+   <section class="prof-backup-panel">
+    <button type="button" id="profMoreRefresh">${tr('تحديث البيانات','Actualiser les données')}</button>
+    <p id="profBackupStatus" role="status"></p>${body}
+   </section>${nav('more')}</div>`;
+  m={wrap:el,close:()=>{currentView='more'}};
+  bindTop(el);bindNav(el);
+  q('#profBackupBack',el).onclick=renderMore;
+  q('#profMoreRefresh',el).onclick=async e=>{
+   const button=e.currentTarget,status=q('#profBackupStatus',el);button.disabled=true;
+   try{
+    if(!await flushGradeAutosave()){
+     status.textContent=tr('المسودات بانتظار المزامنة. لم تُستبدل البيانات المحلية.','Brouillons en attente. Les données locales ont été conservées.');return;
+    }
+    await refreshProfile();if(currentView==='backup')reviewGradeDrafts(true);toast(tr('تم تحديث البيانات','Données actualisées'));
+   }catch{status.textContent=tr('تعذر تحديث البيانات. تحقق من الاتصال.','Actualisation impossible. Vérifiez la connexion.')}
+   finally{button.disabled=false}
+  };
+ }else m=modal(title,body);
  q('#profExportDrafts',m.wrap).onclick=exportProfessorBackup;
  q('#profImportDrafts',m.wrap).onchange=async e=>{const file=e.target.files?.[0],msg=q('#profImportMessage',m.wrap);if(!file)return;try{if(file.size>1024*1024)throw Error('too_large');const data=JSON.parse(await file.text());if(data.format!=='nataiji-professor-backup'||data.version!==1||data.userId!==professorUser?.id||!Array.isArray(data.drafts))throw Error('invalid_backup');const valid=v=>v===''||v==='ABSENT'||(Number.isFinite(Number(v))&&Number(v)>=0&&Number(v)<=20);for(const r of data.drafts){const a=profile.assignments.find(x=>String(x.id)===r.assignmentId),cls=a&&classById(a.classId);if(!cls?.students?.some(x=>String(x.id)===r.studentId)||![1,2,3].includes(r.term)||!r.value||!valid(r.value.test)||!valid(r.value.exam))throw Error('invalid_backup')}if(!data.drafts.length){msg.textContent=tr('هذه النسخة لا تحتوي على مسودات غير متزامنة.','Cette sauvegarde ne contient aucun brouillon en attente.');return}if(!confirm(tr('استرجاع '+data.drafts.length+' مسودة إلى هذا الجهاز؟ ستُراجع أي اختلافات مع الخادم قبل الحفظ.','Restaurer '+data.drafts.length+' brouillon(s) sur cet appareil ? Les conflits seront vérifiés avant l’enregistrement.')))return;for(const r of data.drafts)gradeJournal.stage(r,r.studentId,r.expected||draftPair(confirmedProfile.marks?.[r.assignmentId]?.[r.studentId]?.terms?.[String(r.term)]),r.value);overlayDrafts();m.close();renderCurrent();void flushGradeAutosave()}catch{msg.textContent=tr('تعذر الاسترجاع. استخدم نسخة سليمة لهذا الحساب ولأقسامه الحالية، بحجم أقل من 1 ميغابايت.','Restauration impossible. Utilisez une sauvegarde valide de ce compte et de ses classes actuelles, inférieure à 1 Mo.')}};
  for(const kind of ['server','local'])qa('[data-draft-'+kind+']',m.wrap).forEach(b=>b.onclick=()=>{const c=conflicts[Number(b.dataset[kind==='server'?'draftServer':'draftLocal'])],row=rows.find(r=>r.studentId===c.studentId);gradeJournal.resolve(row,c.current,kind==='server');const cm=confirmedProfile.marks[row.assignmentId]||(confirmedProfile.marks[row.assignmentId]={}),cr=cm[row.studentId]||(cm[row.studentId]={terms:{}});cr.terms=cr.terms||{};cr.terms[String(row.term)]={tests:[c.current.test],exam:c.current.exam};if(kind==='server'){const mark=marksFor(row.assignmentId)[row.studentId];ensureProfessorTerm(mark,row.term).tests[0]=c.current.test;mark.terms[String(row.term)].exam=c.current.exam}syncError=null;m.close();renderCurrent();void flushGradeAutosave()})
@@ -347,7 +372,7 @@ function topbar(title='',subtitle='',home=false){
   <div class="professor-reference-main">
    <div class="professor-account"><span class="prof-account-avatar">${professorMoreIcon('account')}</span><span><b>${esc(accountName)}</b><small>${tr('أستاذ','Professeur')}${profSchool()?' · '+esc(profSchool()):''}</small></span></div>
    <div class="professor-brand"><span><b>${tr('نتائجي','Nataiji')}</b><small>${tr('مستقبلي يبدأ من هنا','Mon avenir commence ici')}</small></span><img src="/nataiji-brand-mark.png" width="46" height="46" alt=""></div>
-   <div class="prof-utility"><button type="button" id="profUtilityToggle" class="prof-utility-toggle" aria-label="${tr('خيارات الحساب','Options du compte')}">⋯</button><div class="professor-top-actions" id="profUtilityMenu"><button type="button" id="profLang" class="ghost prof-lang">${fr()?'العربية':'Français'}</button><button type="button" id="profRefresh" class="ghost prof-icon-action" aria-label="${tr('تحديث البيانات','Actualiser les données')}">↻</button><button type="button" id="profLogout" class="ghost prof-logout">${tr('تسجيل الخروج','Déconnexion')}</button></div></div>
+   <div class="prof-utility"><button type="button" id="profUtilityToggle" class="prof-utility-toggle" aria-label="${tr('خيارات الحساب','Options du compte')}">⋯</button><div class="professor-top-actions" id="profUtilityMenu"><button type="button" id="profLang" class="ghost prof-lang">${fr()?'العربية':'Français'}</button><button type="button" id="profRefresh" class="ghost prof-icon-action" aria-label="${tr('النسخ الاحتياطي والمزامنة','Sauvegarde et synchronisation')}">↻</button><button type="button" id="profLogout" class="ghost prof-logout">${tr('تسجيل الخروج','Déconnexion')}</button></div></div>
   </div>
   ${home?`<div class="prof-home-context"><button type="button" id="profHomeYear" class="prof-home-context-item"><span>${professorMoreIcon('calendar')}</span><div><small>${tr('السنة الدراسية','Année scolaire')}</small><b dir="ltr">${esc(profile.year||'…')}</b></div></button><label class="prof-home-context-item prof-home-class-select"><span>${professorMoreIcon('class')}</span><div><small>${tr('القسم الحالي','Classe actuelle')}</small><select id="profHomeClass">${classOptions||`<option value="">${tr('لا يوجد قسم','Aucune classe')}</option>`}</select></div></label></div>`:''}
  </header><section class="prof-sync-status" id="profSyncStatus" role="status" aria-live="polite"><span data-sync-text></span><div><button id="profSyncRetry" type="button" hidden>${tr('مزامنة','Synchroniser')}</button><button id="profSyncReview" type="button" hidden>${tr('مراجعة','Vérifier')}</button></div></section>`
@@ -357,7 +382,7 @@ function bindTop(el){
  const menu=q('#profUtilityMenu',el),toggle=q('#profUtilityToggle',el);
  toggle?.addEventListener('click',()=>menu?.classList.toggle('open'));
  q('#profLang',el)?.addEventListener('click',async()=>{await flushGradeAutosave();toggleLanguage()});
- q('#profRefresh',el)?.addEventListener('click',async()=>{const b=q('#profRefresh',el);b.disabled=true;try{await flushGradeAutosave();await refreshProfile();toast(tr('تم التحديث','Actualisé'));renderCurrent()}finally{b.disabled=false}});
+ q('#profRefresh',el)?.addEventListener('click',()=>reviewGradeDrafts(true));
  q('#profLogout',el)?.addEventListener('click',async()=>{await flushGradeAutosave();logout()});
  q('#profHomeYear',el)?.addEventListener('click',openSettings);
  q('#profHomeClass',el)?.addEventListener('change',e=>{homeClassId=e.target.value;renderHome()})
@@ -454,6 +479,7 @@ function renderCurrent(){
  if(currentView==='reports')return renderReportsHub();
  if(currentView==='results')return renderResults();
  if(currentView==='more')return renderMore();
+ if(currentView==='backup')return reviewGradeDrafts(true);
  if(currentView.startsWith('results:')){const [,mode,id,period]=currentView.split(':');return renderResults(id,Number(period)||1,mode)}
  if(currentView.startsWith('class:'))return openClass(currentView.slice(6));
  if(currentView.startsWith('grade:')){const [,id,term]=currentView.split(':');return openGrades(id,Number(term)||1)}
@@ -669,7 +695,8 @@ function openProfessorAccountSettings(){
   <label>${tr('كلمة المرور الجديدة','Nouveau mot de passe')}<input id="profNewPassword" type="password" autocomplete="new-password" minlength="8"></label>
   <label>${tr('تأكيد كلمة المرور الجديدة','Confirmer le nouveau mot de passe')}<input id="profConfirmPassword" type="password" autocomplete="new-password" minlength="8"></label>
   <button type="button" id="profRevokeSessions">${tr('تسجيل الخروج من الأجهزة الأخرى','Déconnecter les autres appareils')}</button><button class="primary" id="profSavePassword">${tr('حفظ كلمة المرور','Enregistrer le mot de passe')}</button><p class="professor-msg"></p>
- </div>`);
+ </div><button type="button" class="prof-account-delete-link" id="profMoreDelete">${tr('حذف الحساب','Supprimer le compte')}</button>`);
+ q('#profMoreDelete',m.wrap).onclick=()=>{m.close();openProfessorDeleteAccount()};
  q('#profRevokeSessions',m.wrap).onclick=async()=>{const b=q('#profRevokeSessions',m.wrap),msg=q('.professor-msg',m.wrap),currentPassword=q('#profCurrentPassword',m.wrap).value;if(!currentPassword){msg.textContent=tr('أدخل كلمة المرور الحالية أولًا.','Saisissez d’abord le mot de passe actuel.');return}b.disabled=true;try{const r=await api('/api/account/sessions/revoke',{method:'POST',body:JSON.stringify({currentPassword})});professorUser=r.user;msg.textContent=tr('تم إغلاق الجلسات الأخرى، وهذه الجلسة ما زالت مفتوحة.','Les autres sessions sont fermées. Celle-ci reste ouverte.')}catch{msg.textContent=tr('تعذر تنفيذ الطلب. تحقق من كلمة المرور والاتصال.','Échec. Vérifiez le mot de passe et la connexion.')}finally{b.disabled=false}};
  q('#profSavePassword',m.wrap).onclick=async()=>{
   const currentPassword=q('#profCurrentPassword',m.wrap).value,password=q('#profNewPassword',m.wrap).value,confirmPassword=q('#profConfirmPassword',m.wrap).value,msg=q('.professor-msg',m.wrap),btn=q('#profSavePassword',m.wrap);
@@ -774,37 +801,37 @@ function openProfessorDeleteAccount(){
 
 function renderMore(){
  currentView='more';const el=root();
- const row=(id,icon,title,subtitle,tone='')=>`<button type="button" id="${id}" class="prof-more-list-row ${tone}"><span class="prof-more-row-icon">${professorMoreIcon(icon)}</span><span class="prof-more-row-copy"><b>${title}</b><small>${subtitle}</small></span><span class="prof-more-chevron">‹</span></button>`;
- el.innerHTML=`<div class="professor-shell prof-more-reference">${topbar('','')}
-  <section class="prof-more-reference-hero"><div><small>${tr('المزيد','Plus')}</small><h1>${tr('الإعدادات والأدوات','Paramètres et outils')}</h1><p>${tr('جميع الخيارات المهمة لحسابك في مكان واحد.','Toutes les options importantes de votre compte au même endroit.')}</p></div><span class="prof-more-hero-icon">${professorMoreIcon('settings')}</span></section>
-  <section class="prof-more-list">
-   ${row('profMoreKoutoubi','books',tr('التحضير والكتب','Préparations et manuels'),tr('كتبي الرسمي • الكتب حسب السنة وأدلة المدرس','Koutoubi officiel • Manuels par année et guides'))}
-   ${row('profMoreFamily','students',tr('التقييم اليومي وشهادات التكريم','Évaluation quotidienne et certificats'),tr('أصدر شهاداتك بنفسك وأعد رسائل أولياء الأمور','Délivrez vos certificats et préparez les messages aux parents'))}
-    ${row('profMoreBackup','shield',tr('نسخة احتياطية ومسودات','Sauvegarde et brouillons'),tr('تنزيل بياناتك ومراجعة المزامنة','Télécharger vos données et vérifier la synchronisation'))}
-   ${row('profMoreAccount','account',tr('إعدادات الحساب','Paramètres du compte'),tr('الملف الشخصي، كلمة المرور وتفضيلات الحساب','Profil, mot de passe et préférences du compte'))}
-   ${row('profMoreSettings','school',tr('إعدادات المؤسسة','Paramètres de l’établissement'),tr('معلومات المؤسسة والجهات الرسمية','Informations de l’établissement et autorités officielles'))}
-   ${row('profMoreInstitution','link',tr('ربط بمؤسسة','Rejoindre un établissement'),tr('استخدم الرمز الذي أرسله المدير','Utilisez le code transmis par la direction'))}
-   ${row('profMoreClasses','class',tr('إدارة الأقسام','Gestion des classes'),tr('رمز القسم والمشاركون والإعدادات','Code de classe, participants et paramètres'))}
-   ${row('profMoreRefresh','refresh',tr('تحديث البيانات','Actualiser les données'),tr('تحميل أحدث نسخة محفوظة من الخادم','Charger la dernière version enregistrée sur le serveur'))}
-   ${row('profMoreAppUpdate','refresh',tr('تحديث نسخة التطبيق','Mettre à jour l’application'),tr('إصلاح الواجهة القديمة وتحميل أحدث الملفات دون حذف الدرجات','Actualiser l’interface sans effacer les notes'))}
-   ${row('profMoreLang','language',tr('اللغة','Langue'),fr()?'العربية / Français':'العربية / Français')}
-   ${row('profMoreShare','share',tr('مشاركة نتائجي','Partager Nataiji'),tr('شارك التطبيق مع زملائك عبر الهاتف أو الرابط','Partagez l’application avec vos collègues ou par lien'),'share')}
-   ${row('profMorePrivacy','shield',tr('سياسة البرنامج','Politique de l’application'),tr('شروط الاستخدام وحماية البيانات','Conditions d’utilisation et protection des données'))}
-   ${row('profMoreSupport','chat',tr('الدعم والملاحظات','Support et commentaires'),tr('تواصل مع إدارة نتائجي عبر WhatsApp أو البريد','Contactez Nataiji par WhatsApp ou e-mail'))}
-   ${row('profMoreInstall','install',tr('تحميل التطبيق','Installer l’application'),tr('تحميل نتائجي أو إضافته إلى الشاشة الرئيسية','Installer Nataiji ou l’ajouter à l’écran d’accueil'))}
-   ${row('profMoreLogout','logout',tr('تسجيل الخروج','Déconnexion'),tr('إنهاء الجلسة الحالية','Fermer la session actuelle'),'logout')}
-   ${row('profMoreDelete','trash',tr('حذف الحساب','Supprimer le compte'),tr('حذف حسابك وجميع بياناته نهائيًا','Supprimer définitivement votre compte et ses données'),'danger')}
-  </section>
+ const row=(id,icon,title)=>`<button type="button" id="${id}" class="prof-more-compact-row">${professorMoreIcon(icon)}<span>${title}</span><span class="prof-more-compact-arrow" aria-hidden="true">${fr()?'›':'‹'}</span></button>`;
+ const group=(id,title,rows)=>`<section class="prof-more-group" aria-labelledby="${id}"><h2 id="${id}">${title}</h2><div>${rows}</div></section>`;
+ el.innerHTML=`<div class="professor-shell prof-more-compact">${topbar()}
+  <h1>${tr('المزيد','Plus')}</h1>
+  ${group('profMoreTeaching',tr('الأدوات التعليمية','Outils pédagogiques'),
+   row('profMoreKoutoubi','books',tr('التحضير والكتب','Préparations et manuels'))+
+   row('profMoreFamily','students',tr('التقييم اليومي وشهادات التكريم','Évaluation quotidienne et certificats')))}
+  ${group('profMoreWork',tr('إدارة العمل','Gestion du travail'),
+   row('profMoreClasses','class',tr('إدارة الأقسام','Gestion des classes'))+
+   row('profMoreSettings','school',tr('إعدادات المؤسسة','Paramètres de l’établissement'))+
+   row('profMoreInstitution','link',tr('ربط بمؤسسة','Rejoindre un établissement')))}
+  ${group('profMoreData',tr('الحساب والبيانات','Compte et données'),
+   row('profMoreAccount','account',tr('إعدادات الحساب','Paramètres du compte'))+
+   row('profMoreBackup','shield',tr('النسخ الاحتياطي والمزامنة','Sauvegarde et synchronisation'))+
+   row('profMoreLang','language',tr('اللغة','Langue')+' · '+(fr()?'Français':'العربية')))}
+  ${group('profMoreHelp',tr('التطبيق والمساعدة','Application et aide'),
+   row('profMoreAppUpdate','refresh',tr('تحديث التطبيق','Mettre à jour l’application'))+
+   row('profMoreShare','share',tr('مشاركة نتائجي','Partager Nataiji'))+
+   (professorIsWebsite()?row('profMoreInstall','install',tr('تحميل التطبيق','Installer l’application')):'')+
+   row('profMoreSupport','chat',tr('الدعم والملاحظات','Support et commentaires'))+
+   row('profMorePrivacy','shield',tr('سياسة الخصوصية والاستخدام','Confidentialité et conditions d’utilisation')))}
+  ${row('profMoreLogout','logout',tr('تسجيل الخروج','Déconnexion'))}
   ${nav('more')}
  </div>`;
  bindTop(el);bindNav(el);
  q('#profMoreFamily',el).onclick=()=>window.NataijiFamily?.openProfessor(professorUser,profile);
-  q('#profMoreBackup',el).onclick=reviewGradeDrafts;
+  q('#profMoreBackup',el).onclick=()=>reviewGradeDrafts(true);
  q('#profMoreAccount',el).onclick=openProfessorAccountSettings;
  q('#profMoreSettings',el).onclick=openSettings;
  q('#profMoreInstitution',el).onclick=()=>window.NataijiDirector?.joinInstitution();
  q('#profMoreClasses',el).onclick=()=>openClassManagement();
- q('#profMoreRefresh',el).onclick=async()=>{const b=q('#profMoreRefresh',el);b.disabled=true;try{await flushGradeAutosave();await refreshProfile();toast(tr('تم التحديث','Actualisé'));renderMore()}finally{b.disabled=false}};
  q('#profMoreAppUpdate',el).onclick=()=>{
   if(window.nataijiCanReloadApp?.()===false){toast(tr('احفظ عملك أولًا','Enregistrez votre travail d’abord'));return}
   location.assign('/refresh.html')
@@ -815,7 +842,7 @@ function renderMore(){
  q('#profMoreSupport',el).onclick=openProfessorSupport;
  q('#profMoreInstall',el)?.addEventListener('click',openProfessorInstall);
  q('#profMoreLogout',el).onclick=async()=>{await flushGradeAutosave();logout()};
- q('#profMoreDelete',el).onclick=openProfessorDeleteAccount
+
 }
 
 function needsProfessorOnboarding(){return !profile.onboardingComplete&&!profile.classes.length&&!profile.assignments.length&&!profile.schoolName.trim()}

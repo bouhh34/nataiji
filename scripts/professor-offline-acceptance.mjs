@@ -45,9 +45,12 @@ try{
  assert.equal(await page.evaluate(()=>JSON.parse(localStorage.getItem('nataiji-grade-drafts-v1:'+currentUser.id)).rows.length),2);
  assert.equal(await page.evaluate(()=>Boolean(window.__nataijiOfflineActive)),true);
  await page.locator('[data-prof-nav="more"]').click();await page.locator('#profMoreBackup').click();
+ await page.locator('#profMoreRefresh').click();
+ await page.waitForFunction(()=>document.querySelector('#profBackupStatus')?.textContent.includes('لم تُستبدل البيانات المحلية'));
+ assert.equal(await page.evaluate(()=>JSON.parse(localStorage.getItem('nataiji-grade-drafts-v1:'+currentUser.id)).rows.length),2);
  const downloaded=page.waitForEvent('download');await page.locator('#profExportDrafts').click();
  const backup=JSON.parse(await fs.readFile(await (await downloaded).path(),'utf8'));assert.equal(backup.userId,reg.user.id);assert.equal(backup.drafts.length,2);
- await page.locator('.professor-x').click();
+ await page.locator('#profBackupBack').click();
  // Reconnect with writes temporarily blocked so reauthentication/reload cannot erase drafts.
  await page.route('**/api/professor/assignments/*/grades',route=>route.abort());
  await context.setOffline(false);await page.reload({waitUntil:'domcontentloaded'});await page.locator('#profSyncStatus').waitFor({state:'visible'});
@@ -56,7 +59,7 @@ try{
  await page.evaluate(()=>localStorage.removeItem('nataiji-grade-drafts-v1:'+currentUser.id));await page.reload({waitUntil:'domcontentloaded'});await page.locator('#profSyncStatus').waitFor({state:'visible'});
  await page.locator('[data-prof-nav="more"]').click();await page.locator('#profMoreBackup').click();
  page.once('dialog',d=>d.accept());await page.locator('#profImportDrafts').setInputFiles({name:'Nataiji-backup.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(backup))});
- await page.waitForFunction(()=>document.querySelector('.professor-modal')===null);
+ await page.locator('#profMoreBackup').waitFor();
  assert.equal(await page.evaluate(()=>JSON.parse(localStorage.getItem('nataiji-grade-drafts-v1:'+currentUser.id)).rows.length),2);
  await page.unroute('**/api/professor/assignments/*/grades');
  await page.locator('#profSyncRetry').click();
