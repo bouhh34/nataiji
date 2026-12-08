@@ -515,6 +515,7 @@ try{
  const refreshResponse=page.waitForResponse(response=>response.url().endsWith('/api/professor/profile')&&response.request().method()==='GET');
  await page.locator('#profMoreRefresh').click();
  check('refresh in backup fetches the verified profile',(await refreshResponse).ok());
+ await page.locator('#profMoreRefresh:enabled').waitFor();
  await page.locator('#profBackupBack').click();
 
  await page.locator('[data-prof-nav="grades"]').click();
@@ -589,6 +590,28 @@ try{
  await page.locator('#profMoreLang').click();
  check('an existing update prompt follows the app language and direction',await update.getAttribute('dir')==='rtl'&&(await update.innerText()).includes('تحديث متاح')&&!(await update.innerText()).includes('Actualiser'));
  await update.getByRole('button',{name:'لاحقًا'}).click();
+
+ // Exercise the actual roster-save path with a synthetic image and provider response.
+ let uploads=0;
+ await page.route('**/api/student-document/status',route=>route.fulfill({json:{available:true,provider:'Gemini'}}));
+ await page.route('**/api/student-document/recognize',route=>{
+  uploads++;
+  return route.fulfill({json:{students:[{text:'Test Import',nns:'QA-IMPORT-001',uncertain:false}]}});
+ });
+ await page.locator('[data-prof-nav="students"]').click();
+ await page.locator('.compact-class').filter({hasText:'2AS-Renamed QA'}).locator('[data-manage-class]').click();
+ await page.locator('#pv2ImportStudents').click();
+ const importer=page.locator('.nataiji-student-import-modal');
+ const image=await fs.readFile(new URL('../public/nataiji-brand-mark.png',import.meta.url));
+ await importer.locator('[data-file]').setInputFiles({name:'synthetic-roster.png',mimeType:'image/png',buffer:image});
+ await importer.locator('[data-read-smart]').waitFor();
+ check('file selection does not send pupils to Gemini automatically',uploads===0);
+ await importer.locator('[data-read-smart]').click();
+ await page.waitForFunction(()=>document.querySelector('.nataiji-student-import-modal [data-text]')?.value.includes('Test Import'));
+ await importer.locator('[data-review]').click();
+ await importer.locator('[data-save]').click();
+ await importer.waitFor({state:'detached'});
+ check('professor image import saves the reviewed pupil to the selected class',uploads===1&&await page.locator('.prof-student-row').filter({hasText:'Test Import'}).count()===1);
 
  if(failures.length)throw new Error(failures.join('\n'));
  console.log('Professor v2 acceptance passed');
