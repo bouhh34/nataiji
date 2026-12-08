@@ -152,8 +152,10 @@ try{
   assert.match(await screen.locator('#directorTeacherArea').innerText(),new RegExp(expectedLabel));
   await screen.locator('#directorTeacherArea').click();
   await screen.locator('#nataijiProfessorRoot').waitFor({state:'visible',timeout:15000});
+  await screen.locator('#pv2School').waitFor({state:'visible',timeout:15000});
   assert.equal(await screen.locator('#directorReturnButton').count(),1);
   await screen.locator('#directorReturnButton').click();
+  assert.equal(await screen.locator('.professor-modal').count(),0);
   await screen.locator('#nataijiDirectorRoot .director-welcome').waitFor({state:'visible',timeout:15000});
   await screen.locator('[data-director-tab="more"]').click();
   assert.match(await screen.locator('#directorTeacherArea').innerText(),/مساحة الأستاذ/);

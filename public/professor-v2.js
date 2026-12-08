@@ -216,6 +216,10 @@ function modal(title,body){
  const previous=document.activeElement,w=document.createElement('div');w.className='professor-modal';
  w.innerHTML=`<div class="professor-modal-card" role="dialog" aria-modal="true" aria-labelledby="profDialogTitle"><header><h2 id="profDialogTitle">${esc(title)}</h2><button type="button" class="professor-x" aria-label="${esc(tr('إغلاق','Fermer'))}">×</button></header><div class="professor-modal-body">${body}</div></div>`;document.body.appendChild(w);
  const close=()=>{w.remove();if(previous?.isConnected)previous.focus()};q('.professor-x',w).onclick=close;w.onclick=e=>{if(e.target===w)close()};
+ if(professorUser?.profileType==='director'){
+  w.addEventListener('input',()=>{w.dataset.directorDirty='true'});
+  w.addEventListener('change',()=>{w.dataset.directorDirty='true'});
+ }
  w.addEventListener('keydown',e=>{if(e.key==='Escape'){e.preventDefault();close()}if(e.key==='Tab'){const controls=qa('button:not([disabled]),a[href],input:not([disabled]),select:not([disabled]),textarea:not([disabled])',w).filter(x=>!x.hidden&&x.getClientRects().length),first=controls[0],last=controls.at(-1);if(e.shiftKey&&document.activeElement===first){e.preventDefault();last?.focus()}else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first?.focus()}}});q('.professor-x',w).focus();return{wrap:w,close}
 }
 let gradeJournal=null,confirmedProfile=null,syncError=null,syncRetry=0;
@@ -1653,10 +1657,11 @@ async function renderProfessor(user,initialView='home'){
  }
  if(window.__nataijiOfflineActive&&offlineProfile())return;
  try{
-  await refreshProfile();currentView=initialView;renderCurrent();
+  await refreshProfile();if(professorUser!==user)return;currentView=initialView;renderCurrent();
   if(needsProfessorOnboarding())openSettings(true);
   if(gradeJournal.rows.size)void flushGradeAutosave()
  }catch(error){
+  if(professorUser!==user)return;
   if((!error?.status||[502,503,504].includes(error.status))&&offlineProfile()){window.__nataijiOfflineActive=true;updateSyncStatus();return}
   el.innerHTML=`<div class="professor-loading"><h2>${tr('تعذر تحميل حساب الأستاذ','Impossible de charger le compte professeur')}</h2><button class="primary" onclick="location.reload()">${tr('إعادة المحاولة','Réessayer')}</button></div>`
  }
@@ -1675,6 +1680,9 @@ window.NataijiProfessor={activate(user){if(user?.needsProfileChoice===true)retur
  },
  leaveToDirector(){
   if(gradeJournal?.rows.size&&!confirm(tr('توجد مسودات نتائج لم تُزامن بعد. ستبقى محفوظة على هذا الجهاز عند العودة. هل تريد الرجوع للإدارة؟','Des brouillons de notes restent sur cet appareil. Retourner à la direction ?')))return false;
+  const dialogs=qa('.professor-modal');
+  if(dialogs.some(dialog=>dialog.dataset.directorDirty==='true')&&!confirm(tr('توجد تعديلات في النافذة المفتوحة لم تُحفظ. هل تريد الرجوع؟','La fenêtre ouverte contient des modifications non enregistrées. Revenir à la direction ?')))return false;
+  dialogs.forEach(dialog=>dialog.remove());
   if(gradeSaveTimer){clearTimeout(gradeSaveTimer);gradeSaveTimer=null}
   professorUser=null;showLegacy();return true
  },
