@@ -95,7 +95,8 @@ window.nataijiStudentImport={parse,parseCsv,open({scope,nextCall,onSave,initialR
  const q=s=>wrap.querySelector(s),status=q('[data-status]'),review=q('[data-review]'),save=q('[data-save]');
  const text=q('[data-text]'),list=q('[data-rows]'),store=window.NataijiImportStore;
  let model={batchId:crypto.randomUUID(),text:'',rows:[],materials:[],step:1};
- let busy=false,saving=false,closed=false,hydrated=false,pendingFile,receipt,choiceGeneration=0,write=Promise.resolve(),edits=new Set();
+ let busy=false,saving=false,closed=false,hydrated=false,closeAfterSave=false,pendingFile,receipt,choiceGeneration=0,write=Promise.resolve();
+ const edits=new Set();
  const originalFocus=document.activeElement;
  const storageError=()=>t('تعذر حفظ المسودة على الجهاز. اترك النافذة مفتوحة وأعد المحاولة.','Impossible d’enregistrer le brouillon sur cet appareil. Gardez la fenêtre ouverte et réessayez.');
  const setStatus=message=>{status.textContent=message};
@@ -108,9 +109,12 @@ window.nataijiStudentImport={parse,parseCsv,open({scope,nextCall,onSave,initialR
  }
  function close(){
   if(saving)return;
-  closed=true;window.removeEventListener('nataiji-import-state',refreshReceipt);wrap.remove();
+  closed=true;window.removeEventListener('nataiji-import-state',refreshReceipt);
+  window.removeEventListener('nataiji-import-auth-required',authRequired);wrap.remove();
   if(originalFocus?.isConnected)originalFocus.focus();
  }
+ function authRequired(){if(saving)closeAfterSave=true;else close()}
+ window.addEventListener('nataiji-import-auth-required',authRequired);
  q('[data-close]').onclick=close;q('[data-done]').onclick=close;
  q('[data-new]').onclick=()=>{setStep(1);void persist();text.focus()};
  wrap.addEventListener('keydown',e=>{
@@ -355,7 +359,7 @@ window.nataijiStudentImport={parse,parseCsv,open({scope,nextCall,onSave,initialR
    setStatus('');setStep(remainder.step);renderRows();
    void refreshReceipt();
   }catch(error){setStatus(error?.code==='import_storage_failed'?storageError():error.message||storageError())}
-  finally{saving=false;lock()}
+  finally{saving=false;if(closeAfterSave)close();else lock()}
  };
  async function start(){
   try{

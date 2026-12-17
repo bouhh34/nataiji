@@ -75,6 +75,7 @@ window.nataijiSyncSchoolRoster=async()=>{
   }catch(error){
    if(rosterScope()===scope){
     if(processing?.scope)await window.NataijiImportStore.acknowledge(processing,'failed').catch(()=>{});
+    if(error.status===401&&processing?.scope&&rosterScope()===scope)window.dispatchEvent(new Event('nataiji-import-session-expired'));
     const indicator=q('#saveState');if(indicator)indicator.textContent='تعديلات التلاميذ محفوظة محليًا وبانتظار المزامنة / Élèves à synchroniser';
     if(!error.status||error.status>=500||error.status===429){clearTimeout(schoolRosterRetry);schoolRosterRetry=setTimeout(()=>void window.nataijiSyncSchoolRoster().then(ok=>{if(ok)window.nataijiFlushSchoolGrades?.()}),7000)}
    }

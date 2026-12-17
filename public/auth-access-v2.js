@@ -467,6 +467,7 @@ async function revalidateOfflineSession(){
   if(!status?.user||String(status.user.id)!==offlineId){
    window.__nataijiOfflineActive=false;window.NataijiOfflineResume?.clear();
    currentUser=null;lastStatus=status?.user?null:status;
+   window.dispatchEvent(new Event('nataiji-import-auth-required'));
    await renderAuth('login');
    return
   }
@@ -476,10 +477,16 @@ async function revalidateOfflineSession(){
   await accountActivate(status.user);
  }catch(error){if(stillCurrent()&&[401,403].includes(error?.status)){
   window.__nataijiOfflineActive=false;window.NataijiOfflineResume?.clear();currentUser=null;lastStatus=null;
+  window.dispatchEvent(new Event('nataiji-import-auth-required'));
   await renderAuth('login')
  }}finally{offlineRevalidationBusy=false}
 }
 window.addEventListener('online',()=>{void revalidateOfflineSession()});
+window.addEventListener('nataiji-import-session-expired',()=>{
+ if(!currentUser?.id)return;
+ window.__nataijiOfflineActive=true;
+ void revalidateOfflineSession();
+});
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&window.__nataijiOfflineActive)void revalidateOfflineSession()});
 // The network can return before the server does; retry without requiring another online event.
 setInterval(()=>{if(!document.hidden&&window.__nataijiOfflineActive)void revalidateOfflineSession()},30000);

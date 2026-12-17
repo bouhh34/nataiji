@@ -18,11 +18,12 @@ const air=enabled=>shell('cmd','connectivity','airplane-mode',enabled?'enable':'
 const apk=name=>path.join(root,'qa-apks','Nataiji-QA-'+name+'.apk');
 const db=new pg.Pool({connectionString:process.env.DATABASE_URL});
 const email='android-'+crypto.randomUUID()+'@example.com',password='Android-Acceptance-9021';
-let server, activePort=3223, blockWrites=false, mutations=0;
+let server, activePort=3223, blockWrites=false, mutations=0, attempts=0;
 const importOnly=process.env.NATAIJI_ANDROID_SCENARIO==='import';
 const children=[];
 const proxy=http.createServer((incoming,outgoing)=>{
  if(/\/(?:grades|roster)(?:\?|$)/.test(incoming.url)&&incoming.method==='PUT'){
+  attempts++;
   if(blockWrites){outgoing.writeHead(503,{'Content-Type':'application/json'}).end('{"error":"qa_writes_paused"}');return}
   mutations++;
  }
@@ -160,11 +161,21 @@ async function runImport(){
  const serverBefore=(await api('/api/professor/profile')).json.profile.classes.find(cls=>cls.id==='a').students;
  assert.equal(serverBefore.length,4);
  await record('android-import-survived-force-stop',{count:ids.length});
+ await click('#pv2ImportStudents');
+ await until(()=>evaluate("document.querySelector('[data-receipt]')?.textContent.includes('بانتظار المزامنة')"),'restored import receipt');
+ await db.query("UPDATE kv_store SET expires_at=now()-interval '1 day' WHERE key LIKE 'nataiji:session:%'");
  blockWrites=true;
+ const sentBefore=attempts;
  adb('reverse','tcp:3222','tcp:3222');air(false);shell('svc','wifi','enable');
  await until(()=>evaluate('navigator.onLine===true'),'Android reconnected');
- await click('#pv2ImportStudents');
- await until(()=>evaluate("document.querySelector('[data-receipt]')?.textContent.includes('تعذرت المزامنة')"),'import retry receipt',45000);
+ await until(()=>evaluate("!!document.querySelector('#auth2Form input[name=identifier]') && !document.querySelector('.nataiji-student-import-modal')"),'expired session login clears the import modal',60000);
+ assert.equal(attempts,sentBefore);
+ assert.equal((await api('/api/professor/profile')).status,401);
+ await record('android-import-reauthentication-required');
+ await form();await pageReady();
+ cookie='';assert.equal((await api('/api/auth/login','POST',{identifier:email,password})).status,200);
+ await click('[data-prof-nav="students"]');await click('[data-manage-class="a"]');await click('#pv2ImportStudents');
+ await until(()=>evaluate("document.querySelector('[data-receipt]')?.textContent.includes('تعذرت المزامنة')"),'import retry receipt',60000);
  blockWrites=false;
  await until(async()=>{
   const actual=(await api('/api/professor/profile')).json.profile.classes.find(cls=>cls.id==='a').students.map(row=>row.id);
@@ -238,13 +249,13 @@ try{
  air(false);shell('svc','wifi','enable');
  await until(()=>evaluate('navigator.onLine===true'),'restored Android network',45000);
  await evaluate('navigator.serviceWorker.getRegistration().then(r=>r.update()).then(()=>true)');
- await until(()=>evaluate("caches.keys().then(keys=>keys.includes('nataiji-shell-v227'))"),'candidate Service Worker precache',80000);
+ await until(()=>evaluate("caches.keys().then(keys=>keys.includes('nataiji-shell-v228'))"),'candidate Service Worker precache',80000);
  // Precache creation can precede activation. Use the same update control as users.
  await click('#nataijiUpdateNotice button.primary',true);
  await wait(500);
  cdp.close();
  cdp=await deviceClient();
- await until(()=>evaluate("Array.from(document.scripts).some(s=>s.src.includes('professor-v2.js?v=105'))"),'updated WebView app shell',60000);
+ await until(()=>evaluate("Array.from(document.scripts).some(s=>s.src.includes('professor-v2.js?v=106'))"),'updated WebView app shell',60000);
  assert.equal(await draftExam('old'),'12');
  const resumed=await until(()=>evaluate(`(() => {
   if(document.querySelector('#profSyncStatus')?.getClientRects().length)return 'professor';

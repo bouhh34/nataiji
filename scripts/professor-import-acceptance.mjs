@@ -71,7 +71,8 @@ A-2;محمد سالم;M;2016-02-02`)});
 }
 
 try{
- await api('/api/auth/register','POST',{name:'Import QA',email:`import-${crypto.randomUUID()}@example.com`,password:'Import-QA-90210'});
+ const email=`import-${crypto.randomUUID()}@example.com`,password='Import-QA-90210';
+ await api('/api/auth/register','POST',{name:'Import QA',email,password});
  await api('/api/account/profile-type','POST',{type:'professor'});
  const cases=[
   {id:'own',mode:'own',size:25},{id:'individual',mode:'individual',size:50},
@@ -141,8 +142,20 @@ try{
   const localIds=await page.locator('[data-edit-student]').evaluateAll(nodes=>nodes.map(el=>el.dataset.editStudent).sort());
   assert.equal(new Set(localIds).size,size+1);
   await page.locator('#pv2ImportStudents').click();
+  if(id==='own')await context.clearCookies();
   await context.setOffline(false);
   await page.evaluate(()=>window.dispatchEvent(new Event('online')));
+  if(id==='own'){
+   await page.locator('#auth2Form input[name=identifier]').waitFor();
+   await importModal.waitFor({state:'detached'});
+   assert.equal(putCount,0);
+   await page.locator('#auth2Form input[name=identifier]').fill(email);
+   await page.locator('#auth2Form input[name=password]').fill(password);
+   await page.locator('#auth2Form .auth-submit').click();
+   await page.locator('[data-prof-nav="students"]').click();
+   await page.locator('[data-manage-class="'+id+'"]').click();
+   await page.locator('#pv2ImportStudents').click();
+  }
   await page.waitForFunction(()=>document.querySelector('[data-receipt]')?.textContent.includes('تعذرت المزامنة'));
   await page.waitForFunction(n=>document.querySelector('[data-receipt]')?.textContent.includes(`${n} من ${n}`),size,{timeout:120000});
   const server=await roster(id);

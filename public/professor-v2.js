@@ -344,6 +344,7 @@ async function syncRoster(){
    if(current()){
     rosterError={error,operation:processing};
     if(processing?.scope)await window.NataijiImportStore.acknowledge(processing,'failed').catch(()=>{});
+    if(error.status===401&&processing?.scope&&current())window.dispatchEvent(new Event('nataiji-import-session-expired'));
     if(!error.status||error.status>=500||error.status===429)retryRoster();
    }
    return false;
