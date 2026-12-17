@@ -65,13 +65,13 @@ const studentShortcutCss=read('public/student-quick-import-v1.css');
 const studentImportModalJs=read('public/student-import.js');
 const studentImportModalCss=read('public/student-import-modal-v1.css');
 assert('teacher import modal visual layer is cached in Android and loaded on web',
-  /student-import-modal-v1\.css\?v=5/.test(index) &&
-  /student-import-modal-v1\.css\?v=5/.test(sw) &&
-  /student-import\.js\?v=16/.test(index) &&
-  /student-import\.js\?v=16/.test(sw));
+  /student-import-modal-v1\.css\?v=6/.test(index) &&
+  /student-import-modal-v1\.css\?v=6/.test(sw) &&
+  /student-import\.js\?v=17/.test(index) &&
+  /student-import\.js\?v=17/.test(sw));
 assert('student import modal preserves original parser, OCR and class save action',
-  /window\.nataijiStudentImport=\{parse,open/.test(studentImportModalJs) &&
-  /await onSave\(rows\)/.test(studentImportModalJs) &&
+  /window\.nataijiStudentImport=\{parse,parseCsv,open/.test(studentImportModalJs) &&
+  /await onSave\(rows,/.test(studentImportModalJs) &&
   /await extract\(file/.test(studentImportModalJs) &&
   /data-camera/.test(studentImportModalJs) &&
   /data-rows/.test(studentImportModalJs));
@@ -83,8 +83,8 @@ assert('Gemini is the only teacher automated name-reading option with explicit c
   !/data-read-local/.test(studentImportModalJs) &&
   !/data-cloud-consent/.test(studentImportModalJs));
 assert('unavailable Gemini never silently invokes local OCR',
-  /info.available===true&&info.provider==='Gemini'/.test(studentImportModalJs) &&
-  /if\(!cloud\)/.test(studentImportModalJs) &&
+  /info.provider!=='Gemini'/.test(studentImportModalJs) &&
+  /!info.available/.test(studentImportModalJs) &&
   /pendingFile=null/.test(studentImportModalJs) &&
   /output.push\(await ocr\(canvas\)\)/.test(studentImportModalJs) &&
   /if\(visionProvider\(\)!=='Gemini'\)/.test(read('src/server.js')));
@@ -97,9 +97,9 @@ assert('student importer is scoped to both teacher and professor routes with saf
   /nti-upload-grid/.test(studentImportModalCss) &&
   /nti-steps/.test(studentImportModalCss));
 assert('student import shortcut is bundled and offline cached',
- /student-quick-import-v1\.js\?v=1/.test(index) &&
+ /student-quick-import-v1\.js\?v=2/.test(index) &&
  /student-quick-import-v1\.css\?v=2/.test(index) &&
- /student-quick-import-v1\.js\?v=1/.test(sw) &&
+ /student-quick-import-v1\.js\?v=2/.test(sw) &&
  /student-quick-import-v1\.css\?v=2/.test(sw));
 assert('student Add button retains geometry while regaining visual elevation only',
   /section-head\.student-quick-import-ready > #addStudent/.test(studentShortcutCss) &&
@@ -384,7 +384,7 @@ assert('student bulletin decision and signatures are easy to read', /official-bu
 assert('bulletin summary has more vertical space', /official-bulletin-summary>div\{min-height:14mm/.test(professorV2));
 assert('Arabic official header is balanced against French', /official-student-bulletin-doc \.official-ar\{font-size:11\.7pt/.test(professorV2) && /class-list-doc \.official-ar\{font-size:11\.5pt/.test(professorV2));
 assert('professor batch bulletin label says one student per A4', /كشوف التلاميذ الرسمية – طالب واحد لكل A4/.test(professorV2) && /Bulletins officiels – 1 élève par A4/.test(professorV2));
-assert('professor v2 cache-busted asset is current', /professor-v2\.js\?v=103/.test(index));
+assert('professor v2 cache-busted asset is current', /professor-v2\.js\?v=104/.test(index));
 assert('professor v2 stylesheet cache-busted asset is current', /professor-v2\.css\?v=57/.test(index));
 const ownerStaff = read('public/owner-staff-v1.js');
 assert('owner professor tools support official branches', /staffClassBranch/.test(ownerStaff) && /data-branch/.test(ownerStaff) && /subjectOptions\(catalog,level,branch\)/.test(ownerStaff));

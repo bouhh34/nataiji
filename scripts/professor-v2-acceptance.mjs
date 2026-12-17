@@ -608,10 +608,17 @@ try{
  check('file selection does not send pupils to Gemini automatically',uploads===0);
  await importer.locator('[data-read-smart]').click();
  await page.waitForFunction(()=>document.querySelector('.nataiji-student-import-modal [data-text]')?.value.includes('Test Import'));
- await importer.locator('[data-review]').click();
+ await importer.locator('[data-row]').waitFor();
+ check('review hides the duplicate review button and raw names',!(await importer.locator('[data-review]').isVisible())&&!(await importer.locator('[data-text]').isVisible()));
+ await context.setOffline(true);
+ await page.evaluate(()=>window.dispatchEvent(new Event('offline')));
  await importer.locator('[data-save]').click();
- await importer.waitFor({state:'detached'});
- check('professor image import saves the reviewed pupil to the selected class',uploads===1&&await page.locator('.prof-student-row').filter({hasText:'Test Import'}).count()===1);
+ await page.waitForFunction(()=>document.querySelector('[data-receipt]')?.textContent.includes('بانتظار المزامنة'));
+ await importer.locator('[data-done]').click();
+ check('professor image import saves the reviewed pupil while offline',uploads===1&&await page.locator('.prof-student-row').filter({hasText:'Test Import'}).count()===1);
+ await context.setOffline(false);
+ await page.evaluate(()=>window.dispatchEvent(new Event('online')));
+ await page.waitForFunction(async id=>{try{return (await (await fetch('/api/professor/profile')).json()).profile.classes.find(cls=>cls.id===id).students.filter(st=>st.nns==='QA-IMPORT-001').length===1}catch{return false}},newClassId);
 
  if(failures.length)throw new Error(failures.join('\n'));
  console.log('Professor v2 acceptance passed');

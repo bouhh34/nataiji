@@ -1,170 +1,180 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import fs from 'node:fs';
-import vm from 'node:vm';
-const source=fs.readFileSync(new URL('../public/student-import.js',import.meta.url),'utf8');
-const styles=fs.readFileSync(new URL('../public/student-import-modal-v1.css',import.meta.url),'utf8');
-async function openWith(language,available=false){
- const calls=[],map=new Map(),steps=[1,2,3].map(i=>({
-  dataset:{step:String(i)},attributes:{},classList:{toggle(){}},
-  setAttribute(k,v){this.attributes[k]=v},removeAttribute(k){delete this.attributes[k]}
- }));
- class Field{
-  constructor(){this.dataset={};this.hidden=false;this.disabled=false;this.style={};this.value='';this.textContent='';this.innerHTML='';}
-  focus(){this.focused=true}
-  replaceChildren(){this.innerHTML=''}
-  querySelectorAll(){return []}
-  addEventListener(){}
-  setAttribute(){}
-  hasAttribute(){return false}
- }
- for(const key of ['[data-reading-choice]','[data-save]'])map.set(key,Object.assign(new Field(),{hidden:true}));
- const dialog={
-  className:'',innerHTML:'',removed:false,
-  querySelector(selector){
-   if(!map.has(selector))map.set(selector,new Field());
-   return map.get(selector);
-  },
-  querySelectorAll(selector){
-   if(selector==='[data-step]')return steps;
-   if(selector==='input[type=file]')return [this.querySelector('[data-file]'),this.querySelector('[data-camera]')];
-   return [];
-  },
-  addEventListener(){},
-  remove(){this.removed=true}
- };
- const fakeCanvas={
-  getContext:()=>({fillRect(){},drawImage(){}}),
-  toDataURL:()=> 'data:image/jpeg;base64,YQ==',
-  width:0,height:0
- };
- const mockUrl={createObjectURL:()=> 'blob:test',revokeObjectURL(){}};
- class MockImage {
-  naturalWidth=120;naturalHeight=90;
-  set src(v){queueMicrotask(()=>this.onload?.())}
- }
- const w={};
- const ctx=vm.createContext({
-  window:w,localStorage:{getItem:()=>language},
-  document:{createElement:type=>type==='canvas'?fakeCanvas:dialog,body:{append(){}},head:{append(){}},activeElement:null},
-  fetch:async(url)=>{
-   calls.push(String(url));
-   return url==='/api/student-document/status'
-    ?{ok:true,json:async()=>({available,provider:available?'Gemini':null})}
-    :{ok:true,json:async()=>({names:[{text:'محمد محمود',uncertain:false}]})}
-  },
-  URL:mockUrl,Image:MockImage,console,
-  setTimeout:()=>1,clearTimeout:()=>{},
-  AbortSignal:{timeout:()=>undefined}
- });
- vm.runInContext(source,ctx);
- w.nataijiStudentImport.open({toAr:s=>s,toFr:s=>s,onSave:async()=>{}});
- await Promise.resolve();await Promise.resolve();await Promise.resolve();await Promise.resolve();
- const select=async(name='handwriting.jpg')=>{
-  const field=dialog.querySelector('[data-file]');
-  field.files=[{name,size:123,type:'image/jpeg'}];
-  await field.onchange({target:field});
-  await Promise.resolve();
- };
- return {dialog,map,steps,calls,select};
+import {JSDOM} from 'jsdom';
+import {IDBFactory, IDBKeyRange} from 'fake-indexeddb';
+
+const read=name=>fs.readFileSync(new URL('../'+name,import.meta.url),'utf8');
+const source=read('public/student-import.js'),storage=read('public/student-import-store.js');
+const styles=read('public/student-import-modal-v1.css'),scope='professor:fixture:class';
+const tick=()=>new Promise(resolve=>setTimeout(resolve,10));
+async function until(check){
+ for(let attempt=0;attempt<100;attempt++){if(check())return;await tick()}
+ assert.ok(check(),'UI did not reach the expected state');
 }
-test('Arabic importer shows simple upload paths and no obscure OCR checkbox',async()=>{
- const x=await openWith('ar',true);
- assert.match(x.dialog.innerHTML,/استيراد التلاميذ/);
- assert.match(x.dialog.innerHTML,/اختيار PDF أو صورة/);
- assert.match(x.dialog.innerHTML,/التقاط صورة بالكاميرا/);
- assert.match(x.dialog.innerHTML,/استخراج الأسماء والبيانات وأرقام أولياء الأمور/);
- assert.doesNotMatch(x.dialog.innerHTML,/data-read-local/);
- assert.doesNotMatch(x.dialog.innerHTML,/data-cloud-consent/);
- assert.equal(x.steps[0].attributes['aria-current'],'step');
- assert.equal(x.map.get('[data-reading-choice]').hidden,true);
+async function harness({idb=new IDBFactory(),language='ar',available=true,initialRows,onSave}={}){
+ const dom=new JSDOM('<!doctype html><body></body>',{url:'https://nataiji.example/',runScripts:'outside-only'});
+ const w=dom.window,calls=[];
+ w.localStorage.setItem('nataiji-lang',language);
+ Object.assign(w,{indexedDB:idb,IDBKeyRange,structuredClone});
+ w.URL.createObjectURL=()=> 'blob:fixture';
+ w.URL.revokeObjectURL=()=>{};
+ w.Image=class{naturalWidth=120;naturalHeight=90;set src(value){queueMicrotask(()=>this.onload())}};
+ w.HTMLCanvasElement.prototype.getContext=()=>({fillRect(){},drawImage(){}});
+ w.HTMLCanvasElement.prototype.toDataURL=()=> 'data:image/jpeg;base64,YQ==';
+ w.fetch=async url=>{
+  calls.push(url);
+  return url.endsWith('/status')?{ok:true,json:async()=>({available,provider:available?'Gemini':null})}
+    :{ok:true,json:async()=>({students:[{text:'محمد ولد المختار',phone:'34123456',nns:'123',uncertain:true}]})};
+ };
+ w.eval(storage);w.eval(source);
+ const q=selector=>w.document.querySelector(selector);
+ const save=onSave||((rows,{batchId,remainder})=>w.NataijiImportStore.commit(scope,{
+  key:'outbox:'+batchId,count:rows.length,ids:rows.map(row=>row.id),changes:rows.map(student=>({student}))
+ },remainder));
+ w.nataijiStudentImport.open({scope,onSave:save,initialRows});
+ await until(()=>!q('[data-text]').disabled);
+ function input(selector,value){
+  const field=q(selector);field.value=value;field.dispatchEvent(new w.Event('input',{bubbles:true}));
+ }
+ async function select(selector='[data-file]'){
+  const field=q(selector);
+  Object.defineProperty(field,'files',{value:[{name:'handwriting.jpg',size:123,type:'image/jpeg'}]});
+  await field.onchange({target:field});
+ }
+ function paste(rows){input('[data-text]',rows.join('\n'));q('[data-review]').click()}
+ return {w,q,calls,select,paste,input,close:()=>w.close()};
+}
+test('Arabic and French file and camera paths require affirmative Gemini consent',async()=>{
+ for(const language of ['ar','fr']){
+  const x=await harness({language});
+  assert.ok(x.q('[data-camera]')&&x.q('[data-file]'));
+  assert.equal(x.q('[data-step="1"]').getAttribute('aria-current'),'step');
+  assert.ok(x.q('[data-reading-choice]').hidden);
+  await x.select(language==='ar'?'[data-file]':'[data-camera]');
+  assert.equal(x.q('[data-reading-choice]').hidden,false);
+  assert.match(x.q('[data-smart-disclosure]').textContent,/Gemini/);
+  assert.equal(x.calls.filter(url=>url.endsWith('/recognize')).length,0);
+  x.q('[data-read-smart]').click();
+  await until(()=>x.q('[data-row]'));
+  assert.equal(x.calls.filter(url=>url.endsWith('/recognize')).length,1);
+  assert.ok(x.q('[data-review]').hidden&&x.q('[data-source-field]').hidden);
+  assert.equal(x.q('[data-phone]'),null);
+  assert.ok(x.q('[data-hint]'));
+  x.q('[data-edit]').click();
+  assert.equal(x.q('[data-phone]').value,'34123456');
+  assert.equal(x.q('[data-consent]').checked,false);
+  x.w.addEventListener('error',event=>{throw event.error});
+  x.w.fetch=async()=>{throw Error('airplane-mode')};
+  x.q('[data-save]').click();
+  await until(()=>x.q('[data-receipt]').textContent.includes('1'));
+  const [operation]=x.w.NataijiImportStore.operations('outbox:');
+  assert.equal(operation.changes[0].student.phone,'');
+  assert.equal(operation.changes[0].student.sourceName,'محمد ولد المختار');
+  assert.equal(operation.changes[0].student.nameFr,'Mohamed Ould El Mokhtar');
+  x.close();
+ }
 });
-test('choosing a handwritten photo never sends it to Gemini automatically',async()=>{
- const x=await openWith('ar',true);
+test('unavailable Gemini allows manual review and never sends the image',async()=>{
+ const x=await harness({available:false});
  await x.select();
- assert.equal(x.map.get('[data-reading-choice]').hidden,false);
- assert.equal(x.map.get('[data-read-smart]').focused,true);
- assert.match(x.map.get('[data-smart-disclosure]').textContent,/Gemini/);
- assert.equal(x.calls.filter(c=>c==='/api/student-document/recognize').length,0);
+ assert.ok(x.q('[data-reading-choice]').hidden);
+ assert.match(x.q('[data-status]').textContent,/Gemini غير متاح/);
+ assert.equal(x.calls.filter(url=>url.endsWith('/recognize')).length,0);
+ x.paste(['اسم غير معروف']);
+ assert.ok(x.q('[data-row]'));
+ x.q('[data-save]').click();
+ await until(()=>x.q('[data-receipt]').textContent.includes('1'));
+ assert.equal(x.w.NataijiImportStore.operations('outbox:')[0].changes[0].student.nameFr,'');
+ x.close();
 });
-test('clear explicit smart-reading click is the only gateway to Gemini image transfer',async()=>{
- const x=await openWith('ar',true);
- await x.select();
- x.map.get('[data-read-smart]').onclick();
- await new Promise(resolve=>setTimeout(resolve,15));
- assert.equal(x.calls.filter(c=>c==='/api/student-document/recognize').length,1);
+for(const count of [25,50,100,500])test(`durably save and reopen ${count} selected pupils without network or duplicates`,async()=>{
+ const idb=new IDBFactory();
+ const x=await harness({idb});
+ x.w.fetch=async()=>{throw Error('airplane-mode')};
+ x.paste(Array.from({length:count},(_,i)=>'محمد '+i));
+ assert.equal(x.w.document.querySelectorAll('[data-row]').length,count);
+ assert.ok(x.q('[data-save]').textContent.includes(String(count)));
+ x.q('[data-save]').click();x.q('[data-save]').click();
+ await until(()=>x.q('[data-receipt]').textContent.includes(String(count)));
+ x.close();
+ const y=await harness({idb});
+ await y.w.NataijiImportStore.restore('outbox:');
+ const [operation,...more]=y.w.NataijiImportStore.operations('outbox:');
+ assert.equal(more.length,0);
+ assert.equal(new Set(operation.ids).size,count);
+ assert.equal(operation.changes.length,count);
+ await y.w.NataijiImportStore.acknowledge(operation,'failed');
+ await until(()=>y.q('[data-receipt]').textContent.includes('تعذرت المزامنة'));
+ await y.w.NataijiImportStore.acknowledge(operation,'synced');
+ await until(()=>y.q('[data-receipt]').textContent.includes(`${count} من ${count}`));
+ assert.equal(y.w.NataijiImportStore.operations('outbox:').length,0);
+ y.close();
 });
-test('French import explains Gemini transfer and has no local OCR button',async()=>{
- const x=await openWith('fr',true);
- assert.match(x.dialog.innerHTML,/Extraire les noms, informations et téléphones avec Gemini/);
- await x.select();
- assert.match(x.map.get('[data-smart-disclosure]').textContent,/à Gemini des données/);
- assert.doesNotMatch(x.dialog.innerHTML,/data-read-local/);
- assert.equal(x.calls.filter(c=>c==='/api/student-document/recognize').length,0);
+test('review edits and unused pupils survive closing and reopening without changing identities',async()=>{
+ const idb=new IDBFactory();
+ const x=await harness({idb});
+ x.paste(['محمد ولد المختار','مريم بنت سالم','عبدالله']);
+ const firstId=x.q('[data-row]').dataset.id;
+ x.q('[data-edit]').click();x.input('[data-fr]','Mohamed Ould El Moctar');
+ x.input('[data-search]','El Moctar');assert.equal(x.w.document.querySelectorAll('[data-row]').length,1);
+ x.q('[data-select-none]').click();assert.ok(x.q('[data-save]').disabled);
+ x.q('[data-row] [data-field="selected"]').click();assert.equal(x.q('[data-save]').disabled,false);
+ await until(()=>x.q('[data-save]').textContent.includes('(1)'));
+ for(let i=0;i<100;i++){
+  const {draft}=await x.w.NataijiImportStore.load(scope);
+  if(draft?.rows[0].fr==='Mohamed Ould El Moctar'&&!draft.rows[1].selected)break;
+  await tick();
+ }
+ x.close();
+ const y=await harness({idb});
+ assert.equal(y.q('[data-row]').dataset.id,firstId);
+ assert.match(y.q('[data-row]').textContent,/Mohamed Ould El Moctar/);
+ assert.ok(y.q('[data-save]').textContent.includes('(1)'));
+ y.q('[data-save]').click();
+ await until(()=>y.q('[data-receipt]').textContent.includes('1'));
+ assert.equal(y.w.document.querySelectorAll('[data-row]').length,2);
+ assert.equal(y.w.NataijiImportStore.operations('outbox:')[0].changes[0].student.sourceName,'محمد ولد المختار');
+ y.close();
 });
-test('Gemini unavailable: selecting a photo never starts unreliable local OCR and allows manual entry',async()=>{
- const x=await openWith('ar',false);
- await x.select();
- assert.equal(x.map.get('[data-reading-choice]').hidden,true);
- assert.match(x.map.get('[data-status]').textContent,/Gemini غير متاح/);
- assert.equal(x.calls.filter(c=>c==='/api/student-document/recognize').length,0);
- assert.equal(x.map.get('[data-file]').disabled,false);
- assert.equal(x.dialog.querySelector('[data-text]').disabled,false);
+test('CSV preserves original names and optional fields through the same review',async()=>{
+ const x=await harness();
+ const rows=x.w.nataijiStudentImport.parseCsv('NNS;Nom;Sexe;Naissance\r\n12;"Mariam, Mint Salem";F;2016-10-10');
+ assert.equal(rows.length,1);
+ assert.equal(rows[0].text,'Mariam, Mint Salem');
+ x.close();
+ const y=await harness({initialRows:rows});
+ y.q('[data-edit]').click();
+ assert.equal(y.q('[data-nns]').value,'12');
+ assert.equal(y.q('[data-sex]').value,'female');
+ assert.equal(y.q('[data-birth]').value,'2016-10-10');
+ y.close();
 });
-test('server route offers only Gemini and rejects another provider before extracting pupil names',()=>{
- const backend=fs.readFileSync(new URL('../src/server.js',import.meta.url),'utf8');
- assert.match(backend,/const enabled=visionProvider\(\)==='Gemini'/);
+test('save error leaves the review open and never displays a local success receipt',async()=>{
+ const x=await harness({onSave:async()=>{throw Error('Storage full')}});
+ x.paste(['محمد سالم']);x.q('[data-save]').click();
+ await until(()=>x.q('[data-status]').textContent==='Storage full');
+ assert.ok(x.q('[data-row]'));assert.equal(x.q('[data-receipt]').textContent,'');
+ assert.equal(x.q('[data-save]').disabled,false);x.close();
+});
+test('teacher and professor importer footer sits outside the scrolling area and respects Android insets',()=>{
+ assert.match(styles,/minmax\(0,1fr\) auto/);
+ assert.match(styles,/env\(safe-area-inset-bottom, 0px\)/);
+ assert.match(source,/<\/div>\s*<footer class="nti-save-footer"/);
+ assert.doesNotMatch(styles,/@media print/);
+});
+test('only explicitly authorized cloud recognition is used, including PDF pages',()=>{
+ const backend=read('src/server.js');
+ assert.match(source,/output.push\(await ocr\(canvas\)\)/);
+ assert.match(source,/extract\(file,message=>setStatus\(message\),\(\)=>closed,'both',true\)/);
+ assert.doesNotMatch(source,/data-read-local/);
  assert.match(backend,/if\(visionProvider\(\)!=='Gemini'\)return res.status\(503\)/);
 });
-test('all PDF pages are rendered and sent through cloud recognition, not local text OCR',()=>{
- assert.match(source,/output.push\(await ocr\(canvas\)\)/);
- assert.match(source,/const result=await extract\(file,message=>\{status.textContent=message\},\(\)=>cancelled,'both',true\)/);
- assert.doesNotMatch(source,/processFile\(file,false\)/);
-});
-test('manual pasted names still advance review, and original class save handler exists',async()=>{
- const x=await openWith('ar',false);
- x.dialog.querySelector('[data-text]').value='محمد محمود\nمريم محمد';
- x.dialog.querySelector('[data-review]').onclick();
- assert.equal(x.steps[1].attributes['aria-current'],'step');
- assert.equal(x.map.get('[data-save]').hidden,false);
- assert.match(source,/await onSave\(rows\)/);
- assert.match(source,/data-selected/);
- assert.match(source,/data-ar/);
- assert.match(source,/data-fr/);
-});
-test('responsive importer is scoped to the student modal in teacher and professor routes',()=>{
- assert.ok(styles.includes('@media screen'));
- assert.ok(styles.includes('html .nataiji-student-import-modal'));
- assert.ok(!styles.includes('html:not(.nataiji-professor-mode) .nataiji-student-import-modal'));
- assert.ok(styles.includes('nti-reading-choice[hidden]'));
- assert.ok(styles.includes('nti-upload-icon svg'));
- assert.ok(styles.includes('width:22px!important'));
- assert.ok(styles.includes('nti-upload-choice input[type=file]'));
- assert.ok(source.includes('class="nti-upload-copy"'));
- assert.ok(!styles.includes('@media print'));
-});
-
-test('image importer reviews additional student information and explicit guardian consent',()=>{
- assert.match(source,/mode:'details'/);
- assert.match(source,/data-nns/);
- assert.match(source,/data-sex/);
- assert.match(source,/data-birth/);
- assert.match(source,/data-phone/);
- assert.match(source,/data-consent/);
- assert.match(source,/guardianConsent/);
- assert.match(source,/recognizedStudents/);
-});
-
-test('student editor displays the WhatsApp parent section before optional school fields',()=>{
- const professor=fs.readFileSync(new URL('../public/professor-v2.js',import.meta.url),'utf8');
- const css=fs.readFileSync(new URL('../public/professor-v2.css',import.meta.url),'utf8');
+test('regular student editor still requires explicit guardian consent and retains the contact controls',()=>{
+ const professor=read('public/professor-v2.js');
  const editor=professor.slice(professor.indexOf('function studentEditor('),professor.indexOf('function cleanGrade('));
- assert.ok(editor.includes('prof-student-family-panel'));
  assert.ok(editor.indexOf('prof-student-family-panel')<editor.indexOf('pv2StudentNns'));
- assert.ok(editor.includes('pv2GuardianPhone'));
- assert.ok(editor.includes('pv2GuardianConsent'));
- assert.ok(editor.includes('/api/family/contacts'));
- assert.ok(editor.includes('guardianStatus.textContent'));
- assert.ok(editor.includes('Aucun message'));
- assert.ok(css.includes('prof-student-family-consent input[type=checkbox]'));
+ assert.match(editor,/pv2GuardianConsent/);
+ assert.match(editor,/\/api\/family\/contacts/);
+ assert.match(editor,/Aucun message/);
 });

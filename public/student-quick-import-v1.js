@@ -68,10 +68,10 @@ function sync(){
   btn.hidden=false;
   q('span',btn).textContent=label('رفع ملف','Importer');
   btn.setAttribute('aria-label',label('استيراد ملف','Importer un fichier'));
-  btn.title=label('استيراد PDF أو صورة أو Excel / CSV','Importer PDF, photo, Excel ou CSV');
+  btn.title=label('استيراد PDF أو صورة أو CSV','Importer PDF, photo ou CSV');
   menu.setAttribute('aria-label',label('خيارات استيراد التلاميذ','Options d’importation des élèves'));
   q('[data-student-import="document"] span',menu).textContent=label('PDF أو صورة','PDF ou photo');
-  q('[data-student-import="spreadsheet"] span',menu).textContent=label('Excel أو CSV','Excel ou CSV');
+  q('[data-student-import="spreadsheet"] span',menu).textContent=label('CSV (Excel)','CSV (Excel)');
   header.classList.add('student-quick-import-ready');
   if(window.feather)window.feather.replace({class:'lux-feather','stroke-width':1.8});
 }

@@ -212,7 +212,10 @@ function printOnly(type){
  }
  armNativePrintLifecycle();document.body.dataset.print=type;requestAnimationFrame(()=>requestAnimationFrame(async()=>{try{await window.nataijiWaitForOfficialSeal?.(document);window.print()}catch{finishNativePrintLifecycle()}}));return true
 }
-function importCsv(file){const r=new FileReader();r.onload=async()=>{const lines=String(r.result).replace(/^\uFEFF/,'').split(/\r?\n/).filter(Boolean),rows=lines.map(x=>x.split(/[;,]/).map(v=>v.trim()));if(rows[0]&&/NNS|الرقم/.test(rows[0].join(' ')))rows.shift();const valid=rows.filter(x=>x.length>=2&&x[0]&&x[1]);if(!valid.length)return modal('الاستيراد','<p>لم أجد صفوفًا صالحة. الأعمدة المطلوبة: NNS، الاسم، الجنس، تاريخ الميلاد.</p>');state.pupils=valid.map(x=>[x[0],x[1],x[2]||'',x[3]||'']);state.marks=state.pupils.map(()=>state.subjects.map(()=>''));await save(true);render();modal('تم الاستيراد',`<p>تم استيراد ${valid.length} تلميذًا وحفظهم على الخادم.</p>`)};r.readAsText(file,'UTF-8')}
+async function importCsv(file){
+ try{await window.nataijiImportSchool?.(file)}
+ catch(error){modal('استيراد CSV / Importer un CSV',`<p>${esc(error.message)}</p>`)}
+}
 function showReport(type){$$('[data-report]').forEach(b=>b.classList.toggle('active',b.dataset.report===type));$('#studentReport').classList.toggle('hidden',type!=='student');$('#classReport').classList.toggle('hidden',type!=='class');$('#listReport').classList.toggle('hidden',type!=='list')}
 
 function authError(code){return({bad_credentials:'البريد الإلكتروني أو كلمة المرور غير صحيحة',invalid_input:'تحقق من جميع الحقول. كلمة المرور 8 أحرف على الأقل',invalid_invite:'رمز الدعوة غير صحيح أو انتهت صلاحيته',email_exists:'هذا البريد مستخدم مسبقًا',already_initialized:'تم إنشاء الحساب الرئيسي مسبقًا'}[code]||'تعذر إتمام العملية. حاول مرة أخرى')}
@@ -223,6 +226,10 @@ async function startApp(){
  const epoch=window.__nataijiStateViewEpoch=(window.__nataijiStateViewEpoch||0)+1;
  const context=JSON.stringify([currentUser?.id,currentUser?.schoolId,currentUser?.activeSharedGrant]);
  const isCurrent=()=>epoch===window.__nataijiStateViewEpoch&&context===JSON.stringify([currentUser?.id,currentUser?.schoolId,currentUser?.activeSharedGrant]);
+ if(window.nataijiRestoreSchoolImports){
+  await window.nataijiRestoreSchoolImports()?.catch(()=>{});
+  if(!isCurrent())return;
+ }
  let remote=null,recoveredLocal=false,recoveryFailure=false;
  const beforeRemote=localState(),beforeScore=localStateDataCount(beforeRemote),activeLocalUser=localStorage.getItem('nataiji-active-user');
  // A previously verified offline session can open its account-scoped snapshot.
@@ -486,7 +493,7 @@ $('#student').onchange=renderReports;const showResultBtn=$('#showResult');if(sho
 $('#familyTeacherBtn').onclick=()=>window.NataijiFamily?.openTeacher(currentUser,state);
  $('#logoutBtn').onclick=async()=>{try{await api('/api/auth/logout',{method:'POST',body:'{}'})}catch{}window.NataijiOfflineResume?.clear();currentUser=null;await showAuth('login')};
 $('#printResult').onclick=()=>printOnly('student');$('#printList').onclick=()=>{setView('reports');showReport('list');setTimeout(()=>printOnly('list'),50)};
-$('#importBtn').onclick=()=>$('#importFile').click();$('#importFile').onchange=e=>{if(e.target.files[0])importCsv(e.target.files[0])};
+$('#importBtn').onclick=()=>$('#importFile').click();$('#importFile').onchange=e=>{const file=e.target.files[0];e.target.value='';if(file)void importCsv(file)};
 const schoolAbsentToggle=$('#schoolHideAbsent');
 if(schoolAbsentToggle){
  schoolAbsentToggle.addEventListener('change',()=>{localStorage.setItem('nataiji-school-hide-absent:'+currentUser?.id,schoolAbsentToggle.checked?'1':'0');renderReports()});

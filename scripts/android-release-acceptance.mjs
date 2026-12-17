@@ -19,6 +19,7 @@ const apk=name=>path.join(root,'qa-apks','Nataiji-QA-'+name+'.apk');
 const db=new pg.Pool({connectionString:process.env.DATABASE_URL});
 const email='android-'+crypto.randomUUID()+'@example.com',password='Android-Acceptance-9021';
 let server, activePort=3223, blockWrites=false, mutations=0;
+const importOnly=process.env.NATAIJI_ANDROID_SCENARIO==='import';
 const children=[];
 const proxy=http.createServer((incoming,outgoing)=>{
  if(/\/(?:grades|roster)(?:\?|$)/.test(incoming.url)&&incoming.method==='PUT'){
@@ -124,6 +125,55 @@ async function tapSystem(pattern,label){
  const bounds=/bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/.exec(node).slice(1).map(Number);
  shell('input','tap',String(Math.floor((bounds[0]+bounds[2])/2)),String(Math.floor((bounds[1]+bounds[3])/2)));
 }
+async function runImport(){
+ activePort=3224;
+ install('candidate');
+ await openScreen();await form();await pageReady();
+ await until(()=>evaluate('!!navigator.serviceWorker.controller'),'candidate Service Worker cache',60000);
+ await click('[data-prof-nav="students"]');
+ await click('[data-manage-class="a"]');
+ await click('#pv2ImportStudents');
+ await fill('[data-text]',Array.from({length:25},(_,i)=>'محمد سالم '+(i+1)).join('\n'));
+ await click('[data-review]');
+ await until(()=>evaluate("document.querySelectorAll('.nti-review-list [data-row]').length===25"),'25 pupil review');
+ const footer=await evaluate(`(() => {
+  const button=document.querySelector('[data-save]'),body=document.querySelector('.nataiji-student-import-modal .professor-modal-body');
+  const before=button.getBoundingClientRect().bottom;body.scrollTop=body.scrollHeight;
+  const after=button.getBoundingClientRect().bottom;
+  return {visible:after<=innerHeight&&after>0,stationary:Math.abs(after-before)<1,scrollable:body.scrollHeight>body.clientHeight};
+ })()`);
+ assert.deepEqual(footer,{visible:true,stationary:true,scrollable:true});
+ await record('android-import-footer',{width:await evaluate('innerWidth'),height:await evaluate('innerHeight')});
+ air(true);shell('svc','wifi','disable');adb('reverse','--remove','tcp:3222');
+ await until(()=>evaluate('navigator.onLine===false'),'airplane mode detected before import save');
+ await evaluate(`(() =>{const save=document.querySelector('[data-save]');save.click();save.click();return true})()`);
+ await until(()=>evaluate("document.querySelector('[data-receipt]')?.textContent.includes('بانتظار المزامنة')"),'committed import receipt');
+ await click('[data-done]');
+ await until(()=>evaluate("document.querySelectorAll('.prof-student-row').length===29"),'local roster after import');
+ const ids=await evaluate(`Array.from(document.querySelectorAll('[data-edit-student]'), el=>el.dataset.editStudent)`);
+ assert.equal(new Set(ids).size,29);
+ await record('android-import-25-airplane-mode',{count:ids.length});
+ cdp.close();cdp=null;shell('am','force-stop',pkg);
+ await openScreen();await pageReady();await click('[data-prof-nav="students"]');await click('[data-manage-class="a"]');
+ await until(()=>evaluate("document.querySelectorAll('.prof-student-row').length===29"),'offline roster after force-stop');
+ assert.deepEqual(await evaluate(`Array.from(document.querySelectorAll('[data-edit-student]'), el=>el.dataset.editStudent)`),ids);
+ const serverBefore=(await api('/api/professor/profile')).json.profile.classes.find(cls=>cls.id==='a').students;
+ assert.equal(serverBefore.length,4);
+ await record('android-import-survived-force-stop',{count:ids.length});
+ blockWrites=true;
+ adb('reverse','tcp:3222','tcp:3222');air(false);shell('svc','wifi','enable');
+ await until(()=>evaluate('navigator.onLine===true'),'Android reconnected');
+ await click('#pv2ImportStudents');
+ await until(()=>evaluate("document.querySelector('[data-receipt]')?.textContent.includes('تعذرت المزامنة')"),'import retry receipt',45000);
+ blockWrites=false;
+ await until(async()=>{
+  const actual=(await api('/api/professor/profile')).json.profile.classes.find(cls=>cls.id==='a').students.map(row=>row.id);
+  return actual.length===ids.length&&ids.every(id=>actual.includes(id));
+ },'server-confirmed imported identities',60000);
+ await until(()=>evaluate("document.querySelector('[data-receipt]')?.textContent.includes('25 من 25')"),'verified 25 of 25 receipt',60000);
+ await record('android-import-verified-after-retry',{count:25});
+}
+
 try{
  assert.match(shell('getprop','ro.kernel.qemu'),/^1$/);
  await record('android-device',{release:shell('getprop','ro.build.version.release'),webview:shell('dumpsys','webviewupdate').split('\n').find(line=>line.includes('Current WebView package'))?.trim()});
@@ -131,6 +181,7 @@ try{
  await startApp(3224,root);
  server=await new Promise(resolve=>{const s=proxy.listen(3222,'127.0.0.1',()=>resolve(s))});
  adb('reverse','tcp:3222','tcp:3222');
+ if(importOnly)activePort=3224;
  assert.equal((await api('/api/auth/register','POST',{name:'Android QA',email,password})).status,201);
  const account=(await api('/api/account/profile-type','POST',{type:'professor'})).json.user;
  const classes=[
@@ -148,6 +199,8 @@ try{
  assert.equal((await api('/api/professor/classes/shared/share','POST',{})).status,201);
  assert.equal((await api('/api/professor/assignments/math/grades','PUT',{term:1,rows:[{studentId:'absent',test:'ABSENT',exam:'ABSENT'},{studentId:'zero',test:'0',exam:'0'}]})).status,200);
 
+ if(importOnly)await runImport();
+ else{
  install('baseline');
  await openScreen();
  await form();await pageReady();
@@ -174,8 +227,10 @@ try{
  shell('wm','dismiss-keyguard');
  await openScreen();await pageReady();
  await click('[data-prof-nav="grades"]');
- assert.equal(await draftExam('old'),'12');
- assert.equal(await evaluate('window.__nataijiOfflineActive'),true);
+ await until(async()=>{
+  const offline=await evaluate('window.__nataijiOfflineActive===true && navigator.onLine===false');
+  return offline&&await draftExam('old')==='12';
+ },'grade value 12 read after the upgraded offline WebView is ready',20000);
  await record('apk-upgrade-and-android-reboot-preserved-day-30-draft');
 
  activePort=3224;blockWrites=true;
@@ -183,13 +238,13 @@ try{
  air(false);shell('svc','wifi','enable');
  await until(()=>evaluate('navigator.onLine===true'),'restored Android network',45000);
  await evaluate('navigator.serviceWorker.getRegistration().then(r=>r.update()).then(()=>true)');
- await until(()=>evaluate("caches.keys().then(keys=>keys.includes('nataiji-shell-v225'))"),'candidate Service Worker precache',80000);
+ await until(()=>evaluate("caches.keys().then(keys=>keys.includes('nataiji-shell-v226'))"),'candidate Service Worker precache',80000);
  // Precache creation can precede activation. Use the same update control as users.
  await click('#nataijiUpdateNotice button.primary',true);
  await wait(500);
  cdp.close();
  cdp=await deviceClient();
- await until(()=>evaluate("Array.from(document.scripts).some(s=>s.src.includes('professor-v2.js?v=103'))"),'updated WebView app shell',60000);
+ await until(()=>evaluate("Array.from(document.scripts).some(s=>s.src.includes('professor-v2.js?v=104'))"),'updated WebView app shell',60000);
  assert.equal(await draftExam('old'),'12');
  const resumed=await until(()=>evaluate(`(() => {
   if(document.querySelector('#profSyncStatus')?.getClientRects().length)return 'professor';
@@ -275,6 +330,7 @@ try{
  assert.equal(results.find(row=>row.student.id==='blank').rank,null);
  await record('android-report-modes-zero-absence-and-blank');
  if(printFailure)throw printFailure;
+ }
 }catch(error){
  await record('failed',{error:error.message});
  await capture('failure-screen').catch(()=>{});

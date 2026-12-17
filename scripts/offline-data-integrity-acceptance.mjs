@@ -60,4 +60,15 @@ assert.equal(imported.status,201);
 assert.deepEqual(imported.pupils.map(row=>row[7]),batch.students.map(row=>row.clientKey));
 assert.equal((await school('/api/pupils/import','POST',batch)).status,200);
 assert.equal((await school('/api/pupils/import','POST',{...batch,students:[{...batch.students[0],name:'مختلف'},batch.students[1]]})).status,409);
+for(const size of [25,50,100,500]){
+ const students=Array.from({length:size},(_,i)=>({name:'محمد سالم',sourceName:'محمد سالم',nameFr:'',nns:`TEST-${size}-${i}`,clientKey:'auto-'+crypto.randomUUID()}));
+ const upload={classId:'primary',students};
+ const first=await school('/api/pupils/import','POST',upload);
+ assert.equal(first.status,201);
+ const replay=await school('/api/pupils/import','POST',upload);
+ assert.equal(replay.status,200);
+ assert.equal(replay.imported,size);
+ assert.deepEqual(first.pupils.map(row=>row[7]),students.map(row=>row.clientKey));
+ assert.deepEqual(replay.pupils,first.pupils);
+}
 console.log('PostgreSQL integration passed: verified identities, replay, stale saves, grade preservation, zero/absence and school stable keys.');

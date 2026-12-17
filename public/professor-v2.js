@@ -235,7 +235,7 @@ let rosterFlush=null,rosterRetry=null,rosterError=null;
 function rosterPrefix(userId=professorUser?.id){return 'nataiji-professor-roster-v1:'+userId+':'}
 function pendingRoster(userId=professorUser?.id){
  if(!userId)return [];
- const prefix=rosterPrefix(userId),operations=[];
+ const prefix=rosterPrefix(userId),operations=window.NataijiImportStore?.operations(prefix)||[];
  for(let i=0;i<localStorage.length;i++){
   const key=localStorage.key(i);
   if(key?.startsWith(prefix))operations.push({key,...JSON.parse(localStorage.getItem(key))});
@@ -302,9 +302,9 @@ async function syncRoster(){
    rosterError=null;
    for(const entry of operations){
     if(!current())return false;
-    const stored=localStorage.getItem(entry.key);
-    if(!stored)continue;
-    const operation={key:entry.key,...JSON.parse(stored)};
+    const stored=entry.scope?null:localStorage.getItem(entry.key);
+    if(!stored&&!entry.scope)continue;
+    const operation=entry.scope?entry:{key:entry.key,...JSON.parse(stored)};
     processing=operation;
     const classId=operation.classId;
     const r=await api('/api/professor/classes/'+encodeURIComponent(classId)+'/roster',{method:'PUT',body:JSON.stringify({changes:operation.changes})});
@@ -327,7 +327,9 @@ async function syncRoster(){
      await api('/api/family/contacts',{method:'PUT',body:JSON.stringify({classId,...contact,consent:true})});
      if(!current())return false;
     }
-    localStorage.removeItem(operation.key);
+    if(operation.scope)await window.NataijiImportStore.acknowledge(operation,'synced');
+    else localStorage.removeItem(operation.key);
+    if(!current())return false;
     const cls=classById(classId),saved=confirmedProfile?.classes.find(c=>c.id===classId);
     if(cls&&saved)cls.students=structuredClone(saved.students);
     applyLocalRoster();overlayDrafts();
@@ -336,6 +338,7 @@ async function syncRoster(){
   }catch(error){
    if(current()){
     rosterError={error,operation:processing};
+    if(processing?.scope)await window.NataijiImportStore.acknowledge(processing,'failed').catch(()=>{});
     if(!error.status||error.status>=500||error.status===429)retryRoster();
    }
    return false;
@@ -361,7 +364,7 @@ async function reviewRosterDraft(){
  const m=modal(tr('تعديلات التلاميذ المعلقة','Modifications élèves en attente'),`<p class="professor-msg" role="status"></p><div data-roster-review></div><button type="button" id="profRosterExport">${tr('تصدير نسخة','Exporter une copie')}</button>`);
  q('#profRosterExport',m.wrap).onclick=exportProfessorBackup;
  const status=q('.professor-msg',m.wrap);
- if(selected.error?.code!=='professor_roster_conflict'){
+ if(operation.scope||selected.error?.code!=='professor_roster_conflict'){
   status.textContent=tr('تعذرت المزامنة. صدّر نسخة واضغط مزامنة لإعادة المحاولة.','La synchronisation a échoué. Exportez une copie, puis réessayez.');
   return;
  }
@@ -1177,10 +1180,7 @@ function openClass(id){
  q('#pv2BackClasses',el).onclick=renderClasses;
  if(canManageRoster){
   q('#pv2AddStudent',el).onclick=()=>addStudent(id,()=>openClass(id));
-  q('#pv2ImportStudents',el).onclick=()=>{
-   if(navigator.onLine===false||window.__nataijiOfflineActive){toast(tr('قراءة الصور عبر Gemini تحتاج إلى اتصال بالإنترنت.','La lecture des images via Gemini nécessite une connexion.'));return}
-   importStudents(id)
-  };
+  q('#pv2ImportStudents',el).onclick=()=>importStudents(id);
   q('#pv2CopyPupils',el)?.addEventListener('click',()=>copyProfessorPupils(id));
   q('#pv2RepairCalls',el)?.addEventListener('click',()=>repairProfessorCalls(id));
  }
@@ -1263,8 +1263,11 @@ function nextProfessorCallNumber(cls){
  const used=new Set((cls?.students||[]).map(s=>Number(s?.callNumber)).filter(n=>Number.isInteger(n)&&n>0));let n=1;while(used.has(n))n++;return n
 }
 function importStudents(classId){
- const cls=classById(classId),link=linkFor(classId);if(!cls||(link&&link.role!=='owner'))return;
- window.nataijiStudentImport.open({toAr:profNameAr,toFr:profNameFr,onSave:async rows=>{
+ const cls=classById(classId),link=linkFor(classId),userId=professorUser?.id;
+ if(!cls||!userId||(link&&link.role!=='owner'))return;
+ const scope=JSON.stringify(['professor',userId,classId]);
+ window.nataijiStudentImport.open({scope,nextCall:()=>reserveImportCallNumbers(classById(classId)?.students.map(student=>student.callNumber)),onSave:async (rows,{batchId,remainder})=>{
+  if(professorUser?.id!==userId||currentUser?.id!==userId)throw Error(tr('تحقق من الحساب أولًا','Vérifiez votre compte'));
   if(currentView!=='class:'+classId)throw Error(tr('أعد فتح القسم','Rouvrez la classe'));
   const existing=classById(classId).students;
   const usedNns=new Set(existing.map(s=>String(s.nns||'').trim()).filter(Boolean));
@@ -1277,13 +1280,20 @@ function importStudents(classId){
    if(nns&&usedNns.has(nns))throw Error(tr('هناك رقم مدرسي مكرر؛ راجعه قبل الاستيراد','Un identifiant scolaire est déjà utilisé. Vérifiez les données.'));
    if(nns)usedNns.add(nns);
    while(usedCalls.has(callNumber))callNumber++;
-   const student={id:uid(),name:row.name,nameFr:row.nameFr,nns,sex:row.sex||'',birthDate:row.birthDate||'',callNumber};
+   const student={id:row.id,name:row.name,nameFr:row.nameFr,nns,sex:row.sex||'',birthDate:row.birthDate||'',callNumber,sourceName:row.sourceName};
    usedCalls.add(callNumber++);
    changes.push({student,expected:null,autoCall:true});
    if(row.phone&&row.guardianConsent)contacts.push({studentKey:student.id,phone:row.phone});
   }
-  enqueueRoster(classId,changes,contacts);
-  openClass(classId);
+  const key=rosterPrefix(userId)+batchId,count=rows.length;
+  const operation={key,classId,count,ids:rows.map(row=>row.id),changes,contacts,createdAt:Math.max(Date.now(),(pendingRoster().at(-1)?.createdAt||0)+1)};
+  const receipt=await window.NataijiImportStore.commit(scope,operation,remainder);
+  if(professorUser?.id===userId&&currentUser?.id===userId){
+   applyLocalRoster();updateSyncStatus();
+   if(currentView==='class:'+classId)openClass(classId);
+   void syncRoster().then(()=>flushGradeAutosave());
+  }
+  return receipt;
  }});
 }
 
@@ -1354,6 +1364,7 @@ function studentEditor(classId,studentId,onDone){
   if(phoneRaw&&!/^[0-9]{8}$/.test(phoneDigits)&&!/^222[0-9]{8}$/.test(phoneDigits)){msg.textContent='رقم واتساب غير صحيح / Numéro WhatsApp invalide';return}
   const payload={id:existing?.id||uid(),name:name||profNameAr(nameFr),nameFr:nameFr||profNameFr(name),nns,callNumber,sex:['male','female'].includes(sex)?sex:'',birthDate};
   try{
+   if(existing?.sourceName)payload.sourceName=existing.sourceName;
    enqueueRoster(classId,[{student:payload,expected:existing||null,autoCall:!existing&&callNumber===nextCall}],phoneRaw?[{studentKey:payload.id,phone:phoneDigits}]:[]);
   }catch{msg.textContent=tr('تعذر حفظ التعديل على الجهاز. راجع مساحة التخزين وأعد المحاولة.','Impossible d’enregistrer sur cet appareil. Vérifiez l’espace disponible.');return}
   m.close();onDone?.()
@@ -1871,6 +1882,10 @@ async function renderProfessor(user,initialView='home'){
    links=saved.classLinks||{};profileRevision=saved.revision||'';if(saved.catalog?.levels)academicCatalog=saved.catalog;
    applyLocalRoster();overlayDrafts();currentView=initialView;renderCurrent();updateSyncStatus();return true
   }catch{return false}
+ }
+ if(window.NataijiImportStore){
+  await window.NataijiImportStore.restore(rosterPrefix(user.id)).catch(()=>{});
+  if(professorUser!==user||currentUser?.id!==user.id)return;
  }
  if(window.__nataijiOfflineActive&&offlineProfile())return;
  try{

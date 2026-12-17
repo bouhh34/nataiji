@@ -11,6 +11,8 @@ on:
       - 'public/index.html'
       - 'scripts/professor-v2-acceptance.mjs'
       - 'scripts/professor-offline-acceptance.mjs'
+      - 'scripts/professor-import-acceptance.mjs'
+      - 'public/student-import*'
       - '.github/workflows/professor-ui-acceptance.yml'
   workflow_dispatch:
 
@@ -72,6 +74,7 @@ jobs:
           node scripts/professor-v2-acceptance.mjs
           node scripts/professor-offline-acceptance.mjs
           node scripts/professor-collaboration-acceptance.mjs
+          node scripts/professor-import-acceptance.mjs
       - name: Upload store screenshot previews
         if: always()
         uses: actions/upload-artifact@v4
