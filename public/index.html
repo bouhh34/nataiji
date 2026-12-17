@@ -66,6 +66,7 @@
       @keyframes nataijiBoot { to { transform: translateX(82%) } }
       @media (prefers-reduced-motion: reduce) { #nataijiBootSplash span:after { animation: none; width: 100% } }
     </style>
+    <style>@media print { .school-report-attendance-filter { display: none !important } }</style>
     <script>
       // A slow Render wakeup must never initiate another login while the session is being restored.
       window.setTimeout(() => {
@@ -219,7 +220,7 @@
               ><button data-report="class">كشف القسم</button
               ><button data-report="list">لائحة التلاميذ</button>
             </div>
-            <label><input type="checkbox" id="schoolHideAbsent"> إخفاء الغائبين عن جميع الامتحانات / Masquer les absents</label>
+            <label class="school-report-attendance-filter"><input type="checkbox" id="schoolHideAbsent"> إخفاء الغائبين عن جميع الامتحانات / Masquer les absents</label>
             <div id="studentReport">
               <div class="report-actions">
                 <select id="student"></select
