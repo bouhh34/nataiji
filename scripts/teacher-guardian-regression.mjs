@@ -24,7 +24,7 @@ test('teacher editor and real PostgreSQL transactions preserve pupil/contact ide
  const ctx={pool,crypto,structuredClone,parsePupilGuardian,backupPupil,savePupilGuardian,auth(){},
   app:{post:(path,...h)=>handlers.post=h.at(-1),put:(path,...h)=>handlers.put=h.at(-1)},
   loadDurableSchoolStructure:async()=>({classes:[{id:'c1'},{id:'c2'}]}),resolveTeacherMutationClass:(u,s,id)=>({ok:true,classId:id}),pupilRows:rows=>rows.map(r=>r.data)};
- const a=source.indexOf("app.post('/api/pupils',"),b=source.indexOf('\n',source.indexOf("app.put('/api/pupils/:nns',",a));
+ const a=source.indexOf("app.post('/api/pupils',"),b=source.indexOf("app.delete('/api/pupils/:nns',",a);
  vm.runInNewContext(source.slice(a,b),ctx);
  let failedContact=false;
  const originalQuery=client.query;

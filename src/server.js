@@ -1,3 +1,4 @@
+import {applyRosterChanges,retainLegacyRoster,requireExplicitRosterRemoval} from './professor-roster-integrity.js';
 import {parsePupilGuardian,backupPupil,savePupilGuardian} from './pupil-guardian.js';
 import {preserveArchivedAssignments,snapshotDepartingResults} from './professor-collaboration.js';
 import {initFamilySchema,mountFamilyRoutes} from './family-engagement.js';
@@ -239,11 +240,17 @@ async function professorAggregatedResults(userId,localClassId,term,{annual=term=
  const rows=students.map((student,index)=>{
   let weightedSum=0,coefficientSum=0,complete=true,completedSubjects=0;
   const subjectResults=subjects.map(subject=>{const markRow=subject.marks?.[student.id]||{},rec=professorTermRecord(markRow,term),rawAverage=professorTermAverage(markRow,term),rawAnnualAverage=term===3?professorAnnualAverage(markRow):null,hasResult=annual?[1,2,3].every(t=>professorTermAverage(markRow,t)!=null):rawAverage!=null,aggregateAverage=annual?(rawAnnualAverage??0):((rec.test??0)+(rec.exam??0))/2,weighted=aggregateAverage*subject.coefficient;if(!hasResult)complete=false;else completedSubjects++;weightedSum+=weighted;coefficientSum+=subject.coefficient;return{key:subject.key,average:rec.test==null&&rec.exam==null?0:((rec.test??0)+(rec.exam??0))/2,aggregateAverage,weighted:annual&&rawAnnualAverage==null?null:weighted,tests:rec.tests,exam:rec.displayExam,testMean:rec.test,annualAverage:term===3?rawAnnualAverage:null,termAverages:term===3?[1,2,3].map(t=>professorTermAverage(markRow,t)):null,entered:hasResult}});
-  const general=subjects.length&&coefficientSum>0?weightedSum/coefficientSum:null,officialReady=general!=null&&curriculumComplete;
-  return{student:professorStudentData(student),position:index+1,subjectResults,general,complete:subjects.length>0&&complete,officialReady,completedSubjects,totalSubjects:subjects.length}
+  const terms=annual?[1,2,3]:[term];
+  const expectedRecords=subjects.flatMap(subject=>terms.map(period=>professorTermRecord(subject.marks?.[student.id],period)));
+  const absentFromExams=expectedRecords.length>0&&expectedRecords.every(record=>record.displayExam==='ABSENT');
+  const hasNumeric=expectedRecords.some(record=>typeof record.tests[0]==='number'||typeof record.displayExam==='number');
+  const general=hasNumeric&&coefficientSum>0?weightedSum/coefficientSum:null;
+  const officialReady=general!=null&&curriculumComplete&&complete;
+  return{student:professorStudentData(student),position:index+1,subjectResults,general,absentFromExams,complete:subjects.length>0&&complete,officialReady,completedSubjects,totalSubjects:subjects.length}
  });
  const ranked=rows.filter(x=>x.general!=null).sort((a,b)=>b.general-a.general);
- for(const row of rows)if(row.general!=null)row.rank=1+ranked.filter(x=>x.general>row.general).length;else row.rank=null;
+ for(let i=0;i<ranked.length;i++)ranked[i].rank=i>0&&ranked[i].general===ranked[i-1].general?ranked[i-1].rank:i+1;
+ for(const row of rows)if(row.general==null)row.rank=null;
  const classValues=rows.map(x=>x.general).filter(x=>x!=null),classAverage=classValues.length?classValues.reduce((a,b)=>a+b,0)/classValues.length:null,officialClassValues=rows.filter(x=>x.officialReady).map(x=>x.general),officialClassAverage=officialClassValues.length?officialClassValues.reduce((a,b)=>a+b,0)/officialClassValues.length:null;
  return{classId:String(local.id),sharedClassId:sharedClassId||'',className,levelCode,branchCode,term,annual,own,memberCount:members.length,students:rows,subjects:subjects.map(({marks,...s})=>s),assignedCoefficientTotal,officialCoefficientTotal,expectedCoefficientTotal,curriculumComplete,classAverage,officialClassAverage,completeStudents:rows.filter(x=>x.complete).length,officialCompleteStudents:officialClassValues.length,totalStudents:rows.length}
 }
@@ -268,7 +275,11 @@ function professorSharedClassSame(a,b){return JSON.stringify(professorSharedClas
 function applyProfessorSharedClassData(cls,data){
  const shared=professorSharedClassData(data);cls.name=shared.name||cls.name;cls.levelCode=shared.levelCode||cls.levelCode||inferProfessorLevelCode(cls.name);cls.branchCode=shared.branchCode;cls.students=shared.students;return cls
 }
-async function saveProfessorProfile(userId,input,{syncShared=true}={}){
+function professorProfileRevision(profile){
+ const {marks,...structure}=cleanProfessorProfile(profile);
+ return crypto.createHash('sha256').update(JSON.stringify(structure)).digest('hex');
+}
+async function saveProfessorProfile(userId,input,{syncShared=true,webWrite=false,revision,removal}={}){
  let profile=cleanProfessorProfile(input);if(!pool)return profile;
  const client=await pool.connect();
  try{
@@ -278,6 +289,12 @@ async function saveProfessorProfile(userId,input,{syncShared=true}={}){
    const previousClasses=new Map(before.classes.map(c=>[c.id,c]));
    if(before.classes.some(c=>c.sharedClassId&&!profile.classes.some(next=>next.id===c.id)))throw Object.assign(Error('use_collaboration_actions'),{status:409});
    for(const cls of profile.classes)cls.sharedClassId=previousClasses.get(cls.id)?.sharedClassId||'';
+  }
+  if(webWrite){
+   if(revision && revision!==professorProfileRevision(before))throw Object.assign(Error('professor_profile_conflict'),{status:409});
+   if(!revision)profile=retainLegacyRoster(before,profile);
+   else requireExplicitRosterRemoval(before,preserveArchivedAssignments(before,profile),removal);
+   if(profile.classes.length>80||profile.assignments.length>160||profile.classes.some(c=>c.students.length>800))throw Object.assign(Error('professor_roster_capacity'),{status:409});
   }
   profile=preserveArchivedAssignments(before,profile);
   if(previous.rowCount){
@@ -543,8 +560,8 @@ app.get('/api/professor/catalog',auth,professorSpaceActor,(req,res)=>{
 });
 app.get('/api/professor/profile',auth,professorSpaceActor,async(req,res)=>{
  if(req.user.role!=='professor')return res.status(403).json({error:'forbidden'});if(!pool)return res.status(503).json({error:'durable_storage_required'});
- let profile=await loadProfessorProfile(req.user.id),classLinks=await professorClassLinks(profile,req.user.id);profile=cleanProfessorProfile(profile);
- res.json({ok:true,profile,classLinks})
+ let profile=await loadProfessorProfile(req.user.id),revision=professorProfileRevision(profile),classLinks=await professorClassLinks(profile,req.user.id);profile=cleanProfessorProfile(profile);
+ res.json({ok:true,profile,classLinks,revision})
 });
 app.put('/api/professor/profile',auth,professorSpaceActor,async(req,res)=>{
  if(req.user.role!=='professor')return res.status(403).json({error:'forbidden'});if(!pool)return res.status(503).json({error:'durable_storage_required'});
@@ -556,18 +573,55 @@ app.put('/api/professor/profile',auth,professorSpaceActor,async(req,res)=>{
   incoming.classes=incoming.classes.map(c=>c&&!Object.hasOwn(c,'managementMode')&&modes.has(c.id)?{...c,managementMode:modes.get(c.id)}:c);
  }
  if(Array.isArray(incoming.assignments)&&incoming.assignments.length>160)return res.status(400).json({error:'professor_assignment_limit'});
- const candidate=preserveArchivedAssignments(before,preserveProfessorMarks(before,incoming));
+ if(incoming.classes?.length>80||Array.isArray(incoming.classes)&&incoming.classes.some(cls=>cls?.students?.length>800))return res.status(409).json({error:'professor_roster_capacity'});
+ const candidate=preserveArchivedAssignments(before,cleanProfessorProfile(incoming));
  if(before.classes.some(c=>c.sharedClassId&&!candidate.classes.some(n=>n.id===c.id))||before.assignments.some(a=>before.classes.some(c=>c.id===a.classId&&c.sharedClassId)&&!candidate.assignments.some(n=>n.id===a.id)))return res.status(409).json({error:'use_collaboration_actions'});
  const conflict=await professorSharedSubjectConflict(req.user.id,before,candidate);
  if(conflict)return res.status(409).json({error:'shared_subject_taken',subject:conflict.subject,subjectKey:conflict.subjectKey,sharedClassId:conflict.sharedClassId});
  try{
-  const profile=await saveProfessorProfile(req.user.id,candidate),classLinks=await professorClassLinks(profile,req.user.id);
-  res.json({ok:true,profile:cleanProfessorProfile(profile),classLinks});
+  const profile=await saveProfessorProfile(req.user.id,candidate,{webWrite:true,revision:req.body?.revision,removal:req.body?.removal}),revision=professorProfileRevision(profile),classLinks=await professorClassLinks(profile,req.user.id);
+  res.json({ok:true,profile:cleanProfessorProfile(profile),classLinks,revision});
  }catch(err){
   if(err.professorConflict)return res.status(409).json({error:'shared_subject_taken',...err.professorConflict});
-  if(err.message==='use_collaboration_actions')return res.status(409).json({error:err.message});
+  if(err.status===409)return res.status(409).json({error:err.message});
   throw err;
  }
+});
+app.put('/api/professor/classes/:classId/roster',auth,professorSpaceActor,async(req,res)=>{
+ if(req.user.role!=='professor')return res.status(403).json({error:'forbidden'});
+ if(!pool)return res.status(503).json({error:'durable_storage_required'});
+ const raw=req.body?.changes;
+ if(!Array.isArray(raw)||!raw.length||raw.length>800||raw.some(x=>!x?.student||!Object.hasOwn(x,'expected')))return res.status(400).json({error:'invalid_professor_roster'});
+ const changes=raw.map(row=>({student:professorStudentData(row.student),expected:row.expected==null?null:professorStudentData(row.expected),autoCall:row.autoCall===true}));
+ if(changes.some(({student,expected})=>!student.id||!student.name||!student.callNumber||expected&&expected.id!==student.id)||new Set(changes.map(x=>x.student.id)).size!==changes.length)return res.status(400).json({error:'invalid_professor_roster'});
+ const userId=req.user.id,client=await pool.connect();
+ try{
+  await client.query('BEGIN');
+  const locked=await client.query('SELECT data FROM nataiji_professor_profiles WHERE user_id=$1 FOR UPDATE',[userId]);
+  const profile=cleanProfessorProfile(locked.rows[0]?.data),cls=profile.classes.find(c=>c.id===req.params.classId);
+  if(!cls)throw Object.assign(Error('professor_class_not_found'),{status:404});
+  const before=structuredClone(profile),previousRevision=professorProfileRevision(profile);
+  let room;
+  if(cls.sharedClassId){
+   const result=await client.query('SELECT c.data,m.role FROM nataiji_professor_classrooms c JOIN nataiji_professor_class_members m ON m.class_id=c.class_id AND m.user_id=$2 WHERE c.class_id=$1 FOR UPDATE OF c',[cls.sharedClassId,userId]);
+   room=result.rows[0];
+   if(room?.role!=='owner')throw Object.assign(Error('forbidden'),{status:403});
+   applyProfessorSharedClassData(cls,room.data);
+  }
+  const result=applyRosterChanges(cls.students,changes);
+  if(JSON.stringify(cls.students)!==JSON.stringify(result.students)){
+   cls.students=result.students;
+   await archiveProfessorProfileVersion(userId,client,'before-roster-save',before);
+   if(room)await client.query('UPDATE nataiji_professor_classrooms SET data=$2::jsonb,updated_at=now() WHERE class_id=$1',[cls.sharedClassId,JSON.stringify({...room.data,...professorSharedClassData(cls)})]);
+   await client.query('UPDATE nataiji_professor_profiles SET data=$2::jsonb,updated_at=now() WHERE user_id=$1',[userId,JSON.stringify(profile)]);
+  }
+  await client.query('COMMIT');
+  res.json({ok:true,classId:cls.id,count:result.students.length,studentIds:result.students.map(x=>x.id),changed:result.changed,previousRevision,revision:professorProfileRevision(profile)});
+ }catch(error){
+  await client.query('ROLLBACK');
+  if(error.status)return res.status(error.status).json({error:error.message});
+  throw error;
+ }finally{client.release()}
 });
 app.get('/api/professor/integrity',auth,professorSpaceActor,async(req,res)=>{
  if(req.user.role!=='professor')return res.status(403).json({error:'forbidden'});if(!pool)return res.status(503).json({error:'durable_storage_required'});
@@ -633,7 +687,7 @@ app.put('/api/professor/assignments/:assignmentId/grades',auth,professorSpaceAct
    return String(tests[0]??'')===cleanGrade(row.test)&&String(rec.exam??'')===cleanGrade(row.exam)
   });
   if(!verified)return res.status(409).json({error:'professor_grade_verification_failed'});
-  res.json({ok:true,verified:true,rowCount:rows.length,assignmentId,term,marks:confirmedMarks,savedAt:verify.rows[0]?.updated_at||new Date().toISOString()})
+  res.json({ok:true,verified:true,rowCount:rows.length,assignmentId,term,marks:req.body?.compact===true?Object.fromEntries(rows.map(row=>[row.studentId,confirmedMarks[row.studentId]])):confirmedMarks,savedAt:verify.rows[0]?.updated_at||new Date().toISOString()})
  }catch(e){try{await client.query('ROLLBACK')}catch{}throw e}finally{client.release()}
 });
 app.put('/api/professor/assignments/:assignmentId/students/:studentId/grades',auth,professorSpaceActor,async(req,res)=>{
@@ -1309,6 +1363,9 @@ app.post('/api/pupils/import',auth,async(req,res)=>{
  const classId=resolved.classId;if(!st.classes?.some(c=>String(c.id)===classId))return res.status(400).json({error:'invalid_class'});
  const input=req.body?.students;
  if(!Array.isArray(input)||input.length===0||input.length>800)return res.status(400).json({error:'invalid_import'});
+ const clientKeys=input.map(row=>String(row?.clientKey||''));
+ const retryable=clientKeys.some(Boolean);
+ if(retryable&&(clientKeys.some(key=>!/^auto-[0-9a-f-]{36}$/i.test(key))||new Set(clientKeys).size!==input.length))return res.status(400).json({error:'invalid_import'});
  // An OCR guess cannot grant parental messaging permission: each selected phone
  // must have been reviewed and explicitly consented to in the import form.
  let guardians;
@@ -1328,11 +1385,21 @@ app.post('/api/pupils/import',auth,async(req,res)=>{
   // assign the same pupil number or reuse an existing NNS.
   await client.query('SELECT pg_advisory_xact_lock(hashtext($1))',[req.user.schoolId+':'+classId]);
   const prior=await client.query('SELECT nns,data,position FROM nataiji_pupils WHERE school_id=$1 AND class_id=$2 ORDER BY position,updated_at',[req.user.schoolId,classId]);
+  if(retryable){
+   const byId=new Map(prior.rows.map(row=>[String(row.nns),row.data]));
+   const existing=clientKeys.map(key=>byId.get(key));
+   if(existing.some(Boolean)){
+    const expected=importedPupilRows(input,[]);
+    if(existing.some((row,i)=>!row||JSON.stringify(row.slice(0,5))!==JSON.stringify(expected[i].slice(0,5))))throw Error('pupil_import_conflict');
+    await client.query('COMMIT');
+    return res.json({ok:true,classId,imported:existing.length,pupils:existing,verified:true});
+   }
+  }
   const rows=importedPupilRows(input,prior.rows.map(r=>r.data));
   const takenKeys=new Set(prior.rows.map(r=>String(r.nns||'')));
   let position=prior.rows.reduce((max,r)=>Math.max(max,Number(r.position)||0),-1)+1;
   for(let i=0;i<rows.length;i++){
-   const row=rows[i],key=row[0]||('auto-'+crypto.randomUUID());
+   const row=rows[i],key=clientKeys[i]||row[0]||('auto-'+crypto.randomUUID());
    if(takenKeys.has(key))throw Error('invalid_import');
    takenKeys.add(key);row[7]=key;
    await client.query('INSERT INTO nataiji_pupils(school_id,class_id,nns,data,position) VALUES($1,$2,$3,$4::jsonb,$5)',[req.user.schoolId,classId,key,JSON.stringify(row),position++]);
@@ -1340,13 +1407,25 @@ app.post('/api/pupils/import',auth,async(req,res)=>{
   }
   await client.query('INSERT INTO nataiji_migrations(school_id,class_id,resource) VALUES($1,$2,$3) ON CONFLICT DO NOTHING',[req.user.schoolId,classId,'pupils']);
   await client.query('COMMIT');
-  return res.status(201).json({ok:true,classId,imported:rows.length,contacts:guardians.filter(Boolean).length});
- }catch(e){await client.query('ROLLBACK').catch(()=>{});if(['invalid_import','class_capacity'].includes(e.message))return res.status(400).json({error:e.message});throw e}finally{client.release()}
+  return res.status(201).json({ok:true,classId,imported:rows.length,contacts:guardians.filter(Boolean).length,...(retryable?{pupils:rows,verified:true}:{})});
+ }catch(e){await client.query('ROLLBACK').catch(()=>{});if(e.message==='pupil_import_conflict')return res.status(409).json({error:e.message});if(['invalid_import','class_capacity'].includes(e.message))return res.status(400).json({error:e.message});throw e}finally{client.release()}
 });
 
-app.post('/api/pupils',auth,async(req,res)=>{if(!pool)return res.status(503).json({error:'durable_storage_required'});const st=await loadDurableSchoolStructure(req.user.schoolId),requestedClassId=String(req.body?.classId||'').trim(),resolved=resolveTeacherMutationClass(req.user,st,requestedClassId);if(!resolved.ok)return res.status(req.user.role==='teacher'?403:400).json({error:resolved.error});const classId=resolved.classId,pupil=Array.isArray(req.body?.pupil)?structuredClone(req.body.pupil):null;if(!classId||!st.classes?.some(x=>String(x.id)===classId)||!pupil||!String(pupil[1]||'').trim())return res.status(400).json({error:'invalid_pupil'});if(req.user.role!=='admin'&&!new Set(req.user.permissions||[]).has('pupils'))return res.status(403).json({error:'forbidden'});const guardian=parsePupilGuardian(req.body?.guardian);const displayNns=String(pupil[0]||'').trim(),storageKey=displayNns||('auto-'+crypto.randomUUID());pupil[0]=displayNns;pupil[7]=storageKey;const client=await pool.connect();try{await client.query('BEGIN');await client.query('SELECT pg_advisory_xact_lock(hashtext($1))',[req.user.schoolId+":"+classId]);if(Number.isInteger(Number(pupil[5]))&&Number(pupil[5])>0){const duplicate=await client.query("SELECT 1 FROM nataiji_pupils WHERE school_id=$1 AND class_id=$2 AND data->>5=$3 AND nns<>$4",[req.user.schoolId,classId,String(Number(pupil[5])),'']);if(duplicate.rowCount){await client.query('ROLLBACK');return res.status(409).json({error:'pupil_call_exists'})}}const pos=(await client.query('SELECT COALESCE(MAX(position),-1)+1 AS n FROM nataiji_pupils WHERE school_id=$1 AND class_id=$2',[req.user.schoolId,classId])).rows[0].n;await client.query('INSERT INTO nataiji_pupils(school_id,class_id,nns,data,position) VALUES($1,$2,$3,$4::jsonb,$5)',[req.user.schoolId,classId,storageKey,JSON.stringify(pupil),pos]);await client.query('INSERT INTO nataiji_migrations(school_id,class_id,resource) VALUES($1,$2,$3) ON CONFLICT DO NOTHING',[req.user.schoolId,classId,'pupils']);await savePupilGuardian(client,{schoolId:req.user.schoolId,classId,key:storageKey,guardian});await client.query('COMMIT')}catch(e){await client.query('ROLLBACK');if(e.code==='23505')return res.status(409).json({error:'pupil_exists'});throw e}finally{client.release()}const q=await pool.query('SELECT nns,data FROM nataiji_pupils WHERE school_id=$1 AND class_id=$2 ORDER BY position,updated_at',[req.user.schoolId,classId]);res.status(201).json({ok:true,classId,pupilKey:storageKey,pupils:pupilRows(q.rows)})});
+app.post('/api/pupils',auth,async(req,res)=>{if(!pool)return res.status(503).json({error:'durable_storage_required'});const st=await loadDurableSchoolStructure(req.user.schoolId),requestedClassId=String(req.body?.classId||'').trim(),resolved=resolveTeacherMutationClass(req.user,st,requestedClassId);if(!resolved.ok)return res.status(req.user.role==='teacher'?403:400).json({error:resolved.error});const classId=resolved.classId,pupil=Array.isArray(req.body?.pupil)?structuredClone(req.body.pupil):null;if(!classId||!st.classes?.some(x=>String(x.id)===classId)||!pupil||!String(pupil[1]||'').trim())return res.status(400).json({error:'invalid_pupil'});if(req.user.role!=='admin'&&!new Set(req.user.permissions||[]).has('pupils'))return res.status(403).json({error:'forbidden'});const guardian=parsePupilGuardian(req.body?.guardian);const displayNns=String(pupil[0]||'').trim(),clientKey=String(req.body?.clientKey||''),stable=/^auto-[0-9a-f-]{36}$/i.test(clientKey),storageKey=stable?clientKey:displayNns||('auto-'+crypto.randomUUID());pupil[0]=displayNns;pupil[7]=storageKey;const client=await pool.connect();try{await client.query('BEGIN');await client.query('SELECT pg_advisory_xact_lock(hashtext($1))',[req.user.schoolId+":"+classId]);if(stable){
+ const prior=await client.query('SELECT data FROM nataiji_pupils WHERE school_id=$1 AND class_id=$2 AND nns=$3',[req.user.schoolId,classId,storageKey]);
+ if(prior.rowCount){
+  if(JSON.stringify(prior.rows[0].data)!==JSON.stringify(pupil))throw Object.assign(Error('pupil_edit_conflict'),{status:409});
+  await client.query('COMMIT');
+  return res.status(200).json({ok:true,classId,pupilKey:storageKey,pupil,verified:true});
+ }
+ }
+ if(displayNns&&(await client.query("SELECT 1 FROM nataiji_pupils WHERE school_id=$1 AND class_id=$2 AND data->>0=$3",[req.user.schoolId,classId,displayNns])).rowCount)throw Object.assign(Error('pupil_exists'),{status:409});
+if(Number.isInteger(Number(pupil[5]))&&Number(pupil[5])>0){const duplicate=await client.query("SELECT 1 FROM nataiji_pupils WHERE school_id=$1 AND class_id=$2 AND data->>5=$3 AND nns<>$4",[req.user.schoolId,classId,String(Number(pupil[5])),'']);if(duplicate.rowCount){await client.query('ROLLBACK');return res.status(409).json({error:'pupil_call_exists'})}}const pos=(await client.query('SELECT COALESCE(MAX(position),-1)+1 AS n FROM nataiji_pupils WHERE school_id=$1 AND class_id=$2',[req.user.schoolId,classId])).rows[0].n;await client.query('INSERT INTO nataiji_pupils(school_id,class_id,nns,data,position) VALUES($1,$2,$3,$4::jsonb,$5)',[req.user.schoolId,classId,storageKey,JSON.stringify(pupil),pos]);await client.query('INSERT INTO nataiji_migrations(school_id,class_id,resource) VALUES($1,$2,$3) ON CONFLICT DO NOTHING',[req.user.schoolId,classId,'pupils']);await savePupilGuardian(client,{schoolId:req.user.schoolId,classId,key:storageKey,guardian});await client.query('COMMIT')}catch(e){await client.query('ROLLBACK');if(['pupil_exists','pupil_edit_conflict'].includes(e.message))return res.status(409).json({error:e.message});if(e.code==='23505')return res.status(409).json({error:'pupil_exists'});throw e}finally{client.release()}if(stable&&req.body?.compact===true)return res.status(201).json({ok:true,classId,pupilKey:storageKey,pupil,verified:true});const q=await pool.query('SELECT nns,data FROM nataiji_pupils WHERE school_id=$1 AND class_id=$2 ORDER BY position,updated_at',[req.user.schoolId,classId]);res.status(201).json({ok:true,classId,pupilKey:storageKey,pupils:pupilRows(q.rows)})});
 
-app.put('/api/pupils/:nns',auth,async(req,res)=>{if(!pool)return res.status(503).json({error:'durable_storage_required'});const st=await loadDurableSchoolStructure(req.user.schoolId),requestedClassId=String(req.body?.classId||'').trim(),resolved=resolveTeacherMutationClass(req.user,st,requestedClassId);if(!resolved.ok)return res.status(req.user.role==='teacher'?403:400).json({error:resolved.error});const classId=resolved.classId,pupil=Array.isArray(req.body?.pupil)?structuredClone(req.body.pupil):null;if(!classId||!st.classes?.some(x=>String(x.id)===classId)||!pupil||!String(pupil[1]||'').trim())return res.status(400).json({error:'invalid_pupil'});if(req.user.role!=='admin'&&!new Set(req.user.permissions||[]).has('pupils'))return res.status(403).json({error:'forbidden'});const guardian=parsePupilGuardian(req.body?.guardian);const oldKey=String(req.params.nns),displayNns=String(pupil[0]||'').trim(),newKey=displayNns||(oldKey.startsWith('auto-')?oldKey:'auto-'+crypto.randomUUID());pupil[0]=displayNns;pupil[7]=newKey;const client=await pool.connect();try{await client.query('BEGIN');await client.query('SELECT pg_advisory_xact_lock(hashtext($1))',[req.user.schoolId+":"+classId]);const old=await client.query('SELECT position FROM nataiji_pupils WHERE school_id=$1 AND class_id=$2 AND nns=$3 FOR UPDATE',[req.user.schoolId,classId,oldKey]);if(!old.rowCount){await client.query('ROLLBACK');return res.status(404).json({error:'pupil_not_found'})}if(Number.isInteger(Number(pupil[5]))&&Number(pupil[5])>0){const duplicate=await client.query("SELECT 1 FROM nataiji_pupils WHERE school_id=$1 AND class_id=$2 AND data->>5=$3 AND nns<>$4",[req.user.schoolId,classId,String(Number(pupil[5])),oldKey]);if(duplicate.rowCount){await client.query('ROLLBACK');return res.status(409).json({error:'pupil_call_exists'})}}await backupPupil(client,req.user.schoolId,classId,oldKey);if(newKey!==oldKey)await client.query('UPDATE nataiji_marks SET pupil_key=$4,updated_at=now() WHERE school_id=$1 AND class_id=$2 AND pupil_key=$3',[req.user.schoolId,classId,oldKey,newKey]);await client.query('UPDATE nataiji_pupils SET nns=$4,data=$5::jsonb,updated_at=now() WHERE school_id=$1 AND class_id=$2 AND nns=$3',[req.user.schoolId,classId,oldKey,newKey,JSON.stringify(pupil)]);await savePupilGuardian(client,{schoolId:req.user.schoolId,classId,oldKey,key:newKey,guardian});await client.query('INSERT INTO nataiji_migrations(school_id,class_id,resource) VALUES($1,$2,$3) ON CONFLICT DO NOTHING',[req.user.schoolId,classId,'pupils']);await client.query('COMMIT')}catch(e){try{await client.query('ROLLBACK')}catch{}if(e.code==='23505')return res.status(409).json({error:'pupil_exists'});throw e}finally{client.release()}const q=await pool.query('SELECT nns,data FROM nataiji_pupils WHERE school_id=$1 AND class_id=$2 ORDER BY position,updated_at',[req.user.schoolId,classId]);res.json({ok:true,classId,pupilKey:newKey,pupils:pupilRows(q.rows)})});
+app.put('/api/pupils/:nns',auth,async(req,res)=>{if(!pool)return res.status(503).json({error:'durable_storage_required'});const st=await loadDurableSchoolStructure(req.user.schoolId),requestedClassId=String(req.body?.classId||'').trim(),resolved=resolveTeacherMutationClass(req.user,st,requestedClassId);if(!resolved.ok)return res.status(req.user.role==='teacher'?403:400).json({error:resolved.error});const classId=resolved.classId,pupil=Array.isArray(req.body?.pupil)?structuredClone(req.body.pupil):null;if(!classId||!st.classes?.some(x=>String(x.id)===classId)||!pupil||!String(pupil[1]||'').trim())return res.status(400).json({error:'invalid_pupil'});if(req.user.role!=='admin'&&!new Set(req.user.permissions||[]).has('pupils'))return res.status(403).json({error:'forbidden'});const guardian=parsePupilGuardian(req.body?.guardian);const oldKey=String(req.params.nns),displayNns=String(pupil[0]||'').trim(),stable=Array.isArray(req.body?.expected),newKey=stable?oldKey:displayNns||(oldKey.startsWith('auto-')?oldKey:'auto-'+crypto.randomUUID());pupil[0]=displayNns;pupil[7]=newKey;const client=await pool.connect();try{await client.query('BEGIN');await client.query('SELECT pg_advisory_xact_lock(hashtext($1))',[req.user.schoolId+":"+classId]);const old=await client.query('SELECT position,data FROM nataiji_pupils WHERE school_id=$1 AND class_id=$2 AND nns=$3 FOR UPDATE',[req.user.schoolId,classId,oldKey]);if(!old.rowCount){await client.query('ROLLBACK');return res.status(404).json({error:'pupil_not_found'})}const previous=pupilRows([{nns:oldKey,data:old.rows[0].data}])[0];
+ if(stable&&JSON.stringify(previous)!==JSON.stringify(req.body.expected)&&JSON.stringify(previous)!==JSON.stringify(pupil))throw Object.assign(Error('pupil_edit_conflict'),{status:409});
+ if(displayNns&&displayNns!==String(previous[0]||'')&&(await client.query("SELECT 1 FROM nataiji_pupils WHERE school_id=$1 AND class_id=$2 AND data->>0=$3 AND nns<>$4",[req.user.schoolId,classId,displayNns,oldKey])).rowCount)throw Object.assign(Error('pupil_exists'),{status:409});
+if(Number.isInteger(Number(pupil[5]))&&Number(pupil[5])>0){const duplicate=await client.query("SELECT 1 FROM nataiji_pupils WHERE school_id=$1 AND class_id=$2 AND data->>5=$3 AND nns<>$4",[req.user.schoolId,classId,String(Number(pupil[5])),oldKey]);if(duplicate.rowCount){await client.query('ROLLBACK');return res.status(409).json({error:'pupil_call_exists'})}}await backupPupil(client,req.user.schoolId,classId,oldKey);if(newKey!==oldKey)await client.query('UPDATE nataiji_marks SET pupil_key=$4,updated_at=now() WHERE school_id=$1 AND class_id=$2 AND pupil_key=$3',[req.user.schoolId,classId,oldKey,newKey]);await client.query('UPDATE nataiji_pupils SET nns=$4,data=$5::jsonb,updated_at=now() WHERE school_id=$1 AND class_id=$2 AND nns=$3',[req.user.schoolId,classId,oldKey,newKey,JSON.stringify(pupil)]);await savePupilGuardian(client,{schoolId:req.user.schoolId,classId,oldKey,key:newKey,guardian});await client.query('INSERT INTO nataiji_migrations(school_id,class_id,resource) VALUES($1,$2,$3) ON CONFLICT DO NOTHING',[req.user.schoolId,classId,'pupils']);await client.query('COMMIT')}catch(e){try{await client.query('ROLLBACK')}catch{}if(['pupil_exists','pupil_edit_conflict'].includes(e.message))return res.status(409).json({error:e.message});if(e.code==='23505')return res.status(409).json({error:'pupil_exists'});throw e}finally{client.release()}if(stable&&req.body?.compact===true)return res.json({ok:true,classId,pupilKey:newKey,pupil,verified:true});const q=await pool.query('SELECT nns,data FROM nataiji_pupils WHERE school_id=$1 AND class_id=$2 ORDER BY position,updated_at',[req.user.schoolId,classId]);res.json({ok:true,classId,pupilKey:newKey,pupils:pupilRows(q.rows)})});
 
 app.delete('/api/pupils/:nns',auth,async(req,res)=>{if(!pool)return res.status(503).json({error:'durable_storage_required'});const st=await loadDurableSchoolStructure(req.user.schoolId),requestedClassId=String(req.query.classId||'').trim(),resolved=resolveTeacherMutationClass(req.user,st,requestedClassId);if(!resolved.ok)return res.status(req.user.role==='teacher'?403:400).json({error:resolved.error});const classId=resolved.classId;if(req.user.role!=='admin'&&!new Set(req.user.permissions||[]).has('pupils'))return res.status(403).json({error:'forbidden'});if(!classId||!st.classes?.some(x=>x.id===classId))return res.status(400).json({error:'invalid_class'});await pool.query('DELETE FROM nataiji_marks WHERE school_id=$1 AND class_id=$2 AND pupil_key=$3',[req.user.schoolId,classId,String(req.params.nns)]);await pool.query('DELETE FROM nataiji_pupils WHERE school_id=$1 AND class_id=$2 AND nns=$3',[req.user.schoolId,classId,String(req.params.nns)]);await pool.query('INSERT INTO nataiji_migrations(school_id,class_id,resource) VALUES($1,$2,$3) ON CONFLICT DO NOTHING',[req.user.schoolId,classId,'pupils']);const q=await pool.query('SELECT nns,data FROM nataiji_pupils WHERE school_id=$1 AND class_id=$2 ORDER BY position,updated_at',[req.user.schoolId,classId]);res.json({ok:true,classId,pupils:pupilRows(q.rows)})});
 

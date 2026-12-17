@@ -256,11 +256,12 @@ function bindShares(){
 let workspaceSelectorRun=0,workspaceSelectorTimer=null;
 function workspaceStamp(){const cls=(state?.classes||[]).map(x=>String(x?.id||'')+':'+String(x?.name||'')).join(',');return [currentUser?.id||'',currentUser?.schoolId||'',currentUser?.activeSharedGrant||'',state?.activeClassId||'',lang(),cls].join('|')}
 async function bindUnifiedClassSelector(){
- const sel=q('#classTop');if(!sel||!currentUser)return;
- const run=++workspaceSelectorRun;
+ const sel=q('#classTop');if(!sel||!currentUser||skipWorkspaceSelector())return;
+ const stamp=workspaceStamp(),run=++workspaceSelectorRun;
  sel.dataset.nataijiWorkspaceLoading='1';
  try{
   const r=await api('/api/workspaces');if(!r||run!==workspaceSelectorRun)return;
+  if(stamp!==workspaceStamp()||skipWorkspaceSelector()){delete sel.dataset.nataijiWorkspaceLoading;scheduleUnifiedSelector();return;}
   const options=[],owned=r.owned||[],shared=r.shared||[],seen=new Set();
   const add=x=>{const k=x.kind+'|'+x.id+'|'+x.classId;if(!x.classId||seen.has(k))return;seen.add(k);options.push(x)};
   for(const school of owned)for(const cls of school.classes||[])add({kind:'own',id:school.schoolId,classId:cls.id,label:(owned.length>1?school.schoolName+' — ':'')+(fr()?(cls.nameFr||cls.code||cls.name):cls.name),selected:!currentUser.activeSharedGrant&&school.active&&state?.activeClassId===cls.id});
@@ -280,7 +281,7 @@ async function bindUnifiedClassSelector(){
   if(run!==workspaceSelectorRun)return;
   if(!options.length){
    window.nataijiUnifiedClassSelector=false;window.nataijiWorkspaceSelectorReady=false;
-   delete sel.dataset.nataijiWorkspaceReady;delete sel.dataset.nataijiWorkspaceStamp;delete sel.dataset.nataijiWorkspaceLoading;
+   delete sel.dataset.nataijiWorkspaceReady;sel.dataset.nataijiWorkspaceStamp=stamp;delete sel.dataset.nataijiWorkspaceLoading;
    window.nataijiRenderCoreSelectors?.();window.nataijiRefreshSelectors?.();return
   }
   const currentValue=sel.value;
@@ -336,9 +337,10 @@ async function bindUnifiedClassSelector(){
   if(run===workspaceSelectorRun){window.nataijiUnifiedClassSelector=false;window.nataijiWorkspaceSelectorReady=false;delete sel.dataset.nataijiWorkspaceReady;delete sel.dataset.nataijiWorkspaceStamp;delete sel.dataset.nataijiWorkspaceLoading;window.nataijiRenderCoreSelectors?.();window.nataijiRefreshSelectors?.()}
  }
 }
+function skipWorkspaceSelector(){return window.__nataijiOfflineActive||currentUser?.role==='professor'||currentUser?.profileType==='professor'||document.documentElement.classList.contains('nataiji-director-mode')||document.documentElement.classList.contains('nataiji-professor-mode')}
 function scheduleUnifiedSelector(force=false){
- const sel=q('#classTop');if(!sel||!currentUser)return;
- if(sel.dataset.nataijiNavigationBusy==='1')return;
+ const sel=q('#classTop');if(!sel||!currentUser||skipWorkspaceSelector())return;
+ if(sel.dataset.nataijiNavigationBusy==='1'||sel.dataset.nataijiWorkspaceLoading==='1')return;
  if(!force&&sel.dataset.nataijiWorkspaceStamp===workspaceStamp())return;
  clearTimeout(workspaceSelectorTimer);
  workspaceSelectorTimer=setTimeout(()=>bindUnifiedClassSelector(),20);

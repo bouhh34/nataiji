@@ -19,7 +19,74 @@ function frToAr(v){const z=String(v||'').trim();if(!z)return'';const n=normLatin
  a.addEventListener('input',()=>{arManual=!!a.value.trim();fromAr()});
  f.addEventListener('input',()=>{frManual=!!f.value.trim();fromFr()});
  return{reset(){frManual=false;f.value=generate(a.value)}}
-}function pupilForm(i=null){
+}const schoolOffline=()=>navigator.onLine===false||window.__nataijiOfflineActive;
+const rosterScope=()=>JSON.stringify([currentUser?.id,currentUser?.schoolId,currentUser?.activeSharedGrant||'']);
+const schoolRosterPrefix=scope=>'nataiji-school-roster-v1:'+scope+':';
+function schoolPending(scope=rosterScope()){
+ const prefix=schoolRosterPrefix(scope),operations=[];
+ for(let i=0;i<localStorage.length;i++){
+  const key=localStorage.key(i);
+  if(key?.startsWith(prefix))operations.push({key,...JSON.parse(localStorage.getItem(key))});
+ }
+ return operations.sort((a,b)=>a.at-b.at||a.key.localeCompare(b.key));
+}
+function projectSchoolPupil(state,pupil){
+ const key=pupil[7],index=state.pupils.findIndex(row=>String(row[7]||row[0])===key);
+ if(index<0)state.pupils.push(pupil);else state.pupils[index]=pupil;
+ const active=state.classData?.[state.activeClassId];
+ if(active)active.pupils=clone(state.pupils);
+}
+window.nataijiApplySchoolRoster=state=>{
+ if(!currentUser?.id||!state?.activeClassId)return;
+ for(const operation of schoolPending())if(operation.payload.classId===state.activeClassId)for(const pupil of operation.pupils||[operation.payload.pupil])projectSchoolPupil(state,pupil);
+};
+let schoolRosterFlush=null,schoolRosterRetry=null;
+window.nataijiSyncSchoolRoster=async()=>{
+ if(schoolRosterFlush)return schoolRosterFlush;
+ if(!currentUser?.id||schoolOffline())return false;
+ const scope=rosterScope(),operations=schoolPending(scope);
+ if(!operations.length)return true;
+ schoolRosterFlush=(async()=>{
+  try{
+   for(const {key,method,url,payload,pupils} of operations){
+    if(rosterScope()!==scope)return false;
+    const r=await api(url,{method,body:JSON.stringify({...payload,compact:true})});
+    if(rosterScope()!==scope)return false;
+    if(!r?.ok||!r.verified||r.classId!==payload.classId)throw Error('pupil_save_failed');
+    const verified=pupils?r.pupils:[r.pupil];
+    if(pupils){
+     const ids=new Set(verified?.map(row=>row[7]));
+     if(r.imported!==pupils.length||ids.size!==pupils.length||pupils.some(row=>!ids.has(row[7])))throw Error('pupil_import_verification_failed');
+    }else if(r.pupilKey!==payload.pupil[7]||JSON.stringify(r.pupil)!==JSON.stringify(payload.pupil))throw Error('pupil_save_failed');
+
+    const s=S();
+    if(s?.activeClassId===payload.classId){
+     for(const row of verified)projectSchoolPupil(s,row);
+     localStorage.setItem('nataiji-data',JSON.stringify(s));
+    }
+    localStorage.removeItem(key);
+   }
+   return true;
+  }catch(error){
+   if(rosterScope()===scope){
+    const indicator=q('#saveState');if(indicator)indicator.textContent='تعديلات التلاميذ محفوظة محليًا وبانتظار المزامنة / Élèves à synchroniser';
+    if(!error.status||error.status>=500||error.status===429){clearTimeout(schoolRosterRetry);schoolRosterRetry=setTimeout(()=>void window.nataijiSyncSchoolRoster().then(ok=>{if(ok)window.nataijiFlushSchoolGrades?.()}),7000)}
+   }
+   return false;
+  }finally{schoolRosterFlush=null}
+ })();
+ const success=await schoolRosterFlush;
+ if(success&&rosterScope()===scope&&schoolPending(scope).length)return window.nataijiSyncSchoolRoster();
+ return success;
+};
+function queueSchoolPupil(method,url,payload,pupils){
+ const key=schoolRosterPrefix(rosterScope())+crypto.randomUUID();
+ localStorage.setItem(key,JSON.stringify({method,url,payload,pupils,at:Date.now()}));
+ for(const row of pupils||[payload.pupil])projectSchoolPupil(S(),row);
+ render();
+ const indicator=q('#saveState');if(indicator)indicator.textContent='محفوظ على الجهاز · ينتظر المزامنة / Enregistré sur cet appareil';
+}
+function pupilForm(i=null){
  if(!canEdit())return;
  const s=S(),p=i==null?['','','','','',null]:s.pupils[i];if(!p)return;
  const classId=String(s.activeClassId||''),oldKey=i==null?'':String(p[7]||p[0]||''),suggested=i==null?nextCall(s):(p[5]??i+1),initialFr=String(p[4]||'').trim()||arToFr(p[1]);
@@ -54,7 +121,12 @@ function frToAr(v){const z=String(v||'').trim();if(!z)return'';const n=normLatin
    status.textContent=storedPhone?'رقم محفوظ ومرتبط بالتلميذ / Numéro lié à cet élève':'لا يوجد رقم مسجل / Aucun numéro enregistré';
   }catch{status.textContent='تعذر جلب الرقم. أعد المحاولة قبل الحفظ لحماية البيانات. / Chargement impossible. Réessayez avant de sauvegarder.';retry.hidden=false}
  }
- retry.onclick=loadContact;if(i!=null)void loadContact();
+ retry.onclick=loadContact;
+ const protectContact=i!=null&&schoolOffline();
+ if(protectContact){
+  loaded=true;phone.disabled=true;consent.disabled=true;
+  status.textContent='يمكن تعديل التلميذ محليًا. تبقى بيانات ولي الأمر دون تغيير / Modification locale sans toucher au parent';
+ }else if(i!=null)void loadContact();
  btn.onclick=async()=>{
   if(btn.disabled||!loaded)return;
   if(String(S()?.activeClassId||'')!==classId){msg.textContent='تغير القسم، أعد فتح النموذج / La classe a changé. Rouvrez le formulaire.';return}
@@ -65,19 +137,30 @@ function frToAr(v){const z=String(v||'').trim();if(!z)return'';const n=normLatin
   if(s.pupils.some((z,k)=>k!==i&&Number(z?.[5])===call)){msg.textContent='رقم النداء مستخدم لطالب آخر / Numéro d’appel déjà utilisé';return}
   if(raw&&!/^222\d{8}$/.test(number)){msg.textContent='أدخل 8 أرقام أو +222 ثم 8 أرقام / Saisissez 8 chiffres ou +222 suivi de 8 chiffres';return}
   if(!raw&&consent.checked){msg.textContent='أدخل رقم ولي الأمر / Saisissez le numéro du parent';return}
-  const row=[nns,av,x.querySelector('#bi-sex').value,x.querySelector('#bi-dob').value,fv,call,p[6]??'',oldKey];
+  const key=oldKey||'auto-'+crypto.randomUUID();
+  const row=[nns,av,x.querySelector('#bi-sex').value,x.querySelector('#bi-dob').value,fv,call,p[6]??'',key];
+  const method=i==null?'POST':'PUT',url=i==null?'/api/pupils':'/api/pupils/'+encodeURIComponent(oldKey);
+  const payload={classId,pupil:row,...(i==null?{clientKey:key}:{expected:clone(p)}),...(protectContact?{}:{guardian:{phone:number,consent:consent.checked}})};
+  if(schoolOffline()&&currentUser?.id){
+   try{queueSchoolPupil(method,url,payload);x.remove();enhance()}catch{msg.textContent='تعذر الحفظ على الجهاز / Stockage local indisponible'}
+   return;
+  }
   btn.disabled=true;msg.textContent='جارٍ حفظ التلميذ ورقم ولي الأمر… / Enregistrement…';
   try{
-   const r=await api(i==null?'/api/pupils':'/api/pupils/'+encodeURIComponent(oldKey),{method:i==null?'POST':'PUT',body:JSON.stringify({classId,pupil:row,guardian:{phone:number,consent:consent.checked}})});
+   const r=await api(url,{method,body:JSON.stringify(payload)});
    if(!r?.ok)throw Error('pupil_save_failed');
-   s.pupils=clone(r.pupils||[]);
+   if(Array.isArray(r.pupils))s.pupils=clone(r.pupils);else if(r.verified&&r.pupilKey===key)projectSchoolPupil(s,r.pupil);else throw Error('pupil_save_failed');
    if(s.classData){const d=s.classData[classId]||(s.classData[classId]={pupils:[],subjects:[],marksByTerm:{}});d.pupils=clone(s.pupils)}
    // A local-storage quota failure must not invite a duplicate server save.
    try{localStorage.setItem('nataiji-data',JSON.stringify(s))}catch{}
    msg.textContent='✓ تم حفظ التلميذ ورقم ولي الأمر / Élève et parent enregistrés';
    try{render();window.nataijiRefreshSelectors?.()}catch{}
    x.remove();enhance();
-  }catch(err){btn.disabled=false;const code=String(err?.code||err?.message||'request_failed');msg.textContent='تعذر الحفظ، لم يُعتمد أي تغيير / Enregistrement impossible : '+code}
+  }catch(err){
+   if(currentUser?.id&&(!err.status||err.status>=500||err.status===429)){
+    try{queueSchoolPupil(method,url,payload);x.remove();enhance();void window.nataijiSyncSchoolRoster();return}catch{}
+   }
+   btn.disabled=false;const code=String(err?.code||err?.message||'request_failed');msg.textContent='تعذر الحفظ، لم يُعتمد أي تغيير / Enregistrement impossible : '+code}
  };
 }
 function enhance(){const s=S(),body=q('#list');if(!s||!body)return;[...body.rows].forEach((r,i)=>{if(r.querySelector('.nataiji-edit-pupil'))return;const c=r.insertCell(-1);c.innerHTML=`<button type="button" class="nataiji-edit-pupil" data-i="${i}">تعديل<br><small>Modifier</small></button>`});const table=body.closest('table'),hr=table?.tHead?.rows?.[0];if(hr&&hr.cells.length===5){const th=document.createElement('th');th.innerHTML='تعديل<br>Modifier';hr.appendChild(th)}}async function ensurePupilClassSelected(){const st=S(),sel=q('#classTop');if(!sel)return!!String(st?.activeClassId||'').trim();const raw=String(sel.value||'').trim();if(window.nataijiWorkspaceSelectorReady){if(!raw)return false;const [kind,id,classId]=raw.split('|');if(!classId)return false;const matches=kind==='shared'?String(currentUser?.activeSharedGrant||'')===String(id)&&String(st?.activeClassId||'')===String(classId):!currentUser?.activeSharedGrant&&String(currentUser?.schoolId||'')===String(id)&&String(st?.activeClassId||'')===String(classId);if(!matches&&typeof sel.onchange==='function')await sel.onchange();return String(S()?.activeClassId||'')===String(classId)}return!!String(st?.activeClassId||'').trim()}async function importSchoolStudents(){
@@ -87,12 +170,21 @@ function enhance(){const s=S(),body=q('#list');if(!s||!body)return;[...body.rows
  const sameContext=()=>String(S()?.activeClassId||'')===classId&&JSON.stringify([currentUser?.id,currentUser?.schoolId,currentUser?.activeSharedGrant])===account;
  window.nataijiStudentImport.open({toAr:frToAr,toFr:arToFr,onSave:async students=>{
   if(!sameContext())throw Error('أعد فتح القسم الصحيح / Rouvrez la classe');
-  const result=await api('/api/pupils/import',{method:'POST',body:JSON.stringify({classId,students})});
-  if(!result?.ok)throw Error('تعذر الحفظ / Enregistrement impossible');
-  if(sameContext()){
-   try{const fresh=await api('/api/state?classId='+encodeURIComponent(classId)+'&term='+encodeURIComponent(S()?.term||''));if(sameContext()){const next=normalizeState(fresh.state);for(const key of Object.keys(s))delete s[key];Object.assign(s,next);localStorage.setItem('nataiji-data',JSON.stringify(s));render();window.nataijiRefreshSelectors?.()}}
-   catch{alert('تم حفظ التلاميذ. حدّث الصفحة لإظهارهم / Élèves enregistrés. Actualisez la page.')}
-  }
+  if(s.pupils.length+students.length>800)throw Error('الحد الأقصى للقسم 800 تلميذ / Maximum 800 élèves');
+  const usedCalls=new Set(s.pupils.map(row=>Number(row[5]))),usedNns=new Set(s.pupils.map(row=>String(row[0]||'')).filter(Boolean));
+  const keyed=students.map(student=>({...student,clientKey:'auto-'+crypto.randomUUID()}));
+  let next=1;
+  const pupils=keyed.map(student=>{
+   const nns=String(student.nns||'').trim();
+   if(nns&&usedNns.has(nns))throw Error('رقم مدرسي مكرر / NNS déjà utilisé');
+   if(nns)usedNns.add(nns);
+   while(usedCalls.has(next))next++;
+   const sex=/^(male|m|ذكر)$/i.test(student.sex)?'ذكر':/^(female|f|أنثى)$/i.test(student.sex)?'أنثى':'';
+   return [nns,student.name,sex,student.birthDate||'',student.nameFr,next++,'',student.clientKey];
+  });
+  queueSchoolPupil('POST','/api/pupils/import',{classId,students:keyed},pupils);
+  if(!schoolOffline())void window.nataijiSyncSchoolRoster().then(ok=>{if(ok&&sameContext())render()});
+
  }});
 }
 document.addEventListener('click',e=>{if(!e.target.closest?.('#importDocumentBtn'))return;e.preventDefault();void importSchoolStudents().catch(()=>requireClassNotice())});

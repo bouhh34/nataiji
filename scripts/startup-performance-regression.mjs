@@ -12,7 +12,7 @@ test('all application entrypoint scripts download without blocking the HTML pars
  assert.ok(scripts.length>=35);
  assert.ok(scripts.every(attributes=>/\bdefer\b/.test(attributes)));
  const names=scripts.map(attributes=>attributes.match(/src="([^"]+)"/)?.[1]);
- for(const [first,second] of [['/app.js?v=54','/auth-access-v2.js?v=56'],['/grade-journal.js?v=1','/professor-v2.js?v=101'],['/auth-access-v2.js?v=56','/luxury-ui-v1.js?v=6']]){
+ for(const [first,second] of [['/app.js?v=55','/auth-access-v2.js?v=57'],['/grade-journal.js?v=2','/professor-v2.js?v=102'],['/auth-access-v2.js?v=57','/luxury-ui-v1.js?v=6']]){
   assert.ok(names.indexOf(first)>=0&&names.indexOf(second)>names.indexOf(first),first+' should precede '+second);
  }
  const cacheAssets=JSON.parse(sw.match(/const ASSETS = ([\s\S]*?);/)[1]);
@@ -22,10 +22,11 @@ test('all application entrypoint scripts download without blocking the HTML pars
 test('ranking remains equal to the historical competition ranking, including ties',()=>{
  const source=app.slice(app.indexOf('function ranks(){'),app.indexOf('\nfunction setView('));
  assert.ok(source.startsWith('function ranks(){'));
- const run=values=>Array.from(vm.runInNewContext('const state={pupils:values.map(()=>({}))}; const calc=i=>({avg:values[i]}); '+source+';ranks()', {values}));
+ const run=values=>Array.from(vm.runInNewContext('const state={pupils:values.map(()=>({})),marks:values.map(v=>[v])}; const schoolMarkIsAbsent=v=>v==="ABSENT"; const calc=i=>({avg:values[i]}); '+source+';ranks()', {values}));
  for(const values of [[],[0],[10,10,10],[0,10,10,16,0,17],Array.from({length:600},(_,i)=>((i*73)%41)/2)]){
   assert.deepEqual(run(values),values.map(value=>1+values.filter(other=>other>value).length));
  }
+ assert.deepEqual(run(['', 'ABSENT', 0, 12]),[undefined,undefined,2,1]);
 });
 
 test('reports are prepared on demand and still rendered before printing',()=>{
@@ -85,7 +86,7 @@ test('lightweight table updates do not rewrite unchanged cells or loop on their 
 
 test('login, session restore and UI updates ship as versioned assets in the current offline bundle',()=>{
  const css=read('auth.css'),login=read('auth-access-v2.js'),stability=read('app-stability-v1.js');
- for(const asset of ['/auth.css?v=5','/auth-access-v2.js?v=56','/app-stability-v1.js?v=7']){
+ for(const asset of ['/auth.css?v=5','/auth-access-v2.js?v=57','/app-stability-v1.js?v=7']){
   assert.ok(html.includes(asset),'page missing '+asset);
   assert.ok(sw.includes(asset),'offline cache missing '+asset);
  }
@@ -95,7 +96,7 @@ test('login, session restore and UI updates ship as versioned assets in the curr
 });
 
 test('session and login downloads receive preload priority with unchanged execution order',()=>{
- const paths=['/offline-session-v1.js?v=3','/app.js?v=54','/auth-access-v2.js?v=56'];
+ const paths=['/offline-session-v1.js?v=3','/app.js?v=55','/auth-access-v2.js?v=57'];
  const positions=[];
  for(const path of paths){
   assert.ok(html.includes('<link rel="preload" href="'+path+'" as="script" />'));

@@ -21,8 +21,7 @@ function absenceLabel(i,frLabel=false){return female(i)?(frLabel?'Absente':'غا
 function termAbsent(i,term){
   const row=termRows(term)?.[i]||[],subjects=state?.subjects||[];
   if(!subjects.length)return false;
-  const recorded=subjects.map((_,j)=>row[j]).filter(v=>v!==''&&v!=null);
-  return recorded.length>0&&recorded.every(isAbsent);
+  return subjects.every((_,j)=>isAbsent(row[j]));
 }
 function termAverage(i,term){
   const row=termRows(term)?.[i]||[],subjects=state?.subjects||[];
@@ -57,7 +56,7 @@ function annualRanks(){
   /* Final-trimester rank is based only on the weighted annual average:
      (T1×1 + T2×2 + T3×3) / 6.
      A zero annual average follows the app's absence rule and receives no rank. */
-  const vals=(state?.pupils||[]).map((_,i)=>{const v=annualAverage(i);return Number(v)>0?v:null});
+  const vals=(state?.pupils||[]).map((_,i)=>{return annualAverage(i)});
   return ranksFromValues(vals);
 }
 function callNo(p,i){return String(p?.[5]??'').trim()||String(i+1)}
@@ -147,7 +146,7 @@ function fillFinalTable(table){
   const ts=terms(),subjects=state.subjects||[];
   const subjectMax=s=>{const n=Number(s?.[3]);return Number.isFinite(n)&&n>0?n:20};
   const annualRankValues=annualRanks();
-  const ordered=(state.pupils||[]).map((p,i)=>({p,i,annual:annualAverage(i),rank:annualRankValues[i]})).sort((a,b)=>{
+  const ordered=(state.pupils||[]).map((p,i)=>({p,i,annual:annualAverage(i),rank:annualRankValues[i]})).filter(({i})=>!window.nataijiSchoolReportHidden?.(i)).sort((a,b)=>{
     /* Display order follows the annual rank. Unranked pupils stay after ranked
        pupils; ties keep the same rank and are ordered by name only. */
     if(a.rank==null&&b.rank==null)return String(a.p?.[1]||'').localeCompare(String(b.p?.[1]||''),'ar');
