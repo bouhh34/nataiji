@@ -1,4 +1,4 @@
-const CACHE = "nataiji-shell-v229";
+const CACHE = "nataiji-shell-v230";
 const ASSETS = [
   "/teacher-touchups-v1.css?v=1",
   "/teacher-account-sheet-v1.css?v=1",
@@ -56,8 +56,8 @@ const ASSETS = [
   "/onboarding-v1.js?v=8",
   "/professor-v1.js?v=1",
   "/official-seal-v1.js?v=1",
-  "/grade-journal.js?v=2",
-  "/professor-v2.js?v=106",
+  "/grade-journal.js?v=3",
+  "/professor-v2.js?v=107",
   "/director-outbox-v1.js?v=1",
   "/director-timetables-v1.js?v=2",
   "/director-v1.js?v=18",

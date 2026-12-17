@@ -201,14 +201,16 @@ async function verifyOfflinePrint(fixture){
  await click('[data-prof-nav="reports"]');
  await click('[data-report-section="individual"]');
  await click('#pv2PrintClass');
- await tapSystem(/resource-id="[^"]*:id\/print_button"/,'Android PrintManager Save as PDF');
+ await tapSystem(/text="Select a printer"|text="Save as PDF"/,'Android printer destination selector');
+ await tapSystem(/text="Save as PDF"/,'Android PDF destination');
+ await tapSystem(/resource-id="[^"]*:id\/print_button"|content-desc="Save as PDF"/,'Android PrintManager save button');
  await tapSystem(/resource-id="[^"]*:id\/action_menu_save"|text="SAVE"|text="Save"/,'Android document Save button');
  const pdfPath=await until(()=>shell('find','/sdcard/Download','/sdcard/Documents','-name','*.pdf','2>/dev/null').split('\n').find(Boolean),'saved Android PDF');
  const file=path.join(evidence,'android-offline-first-print.pdf');
  adb('pull',pdfPath,file);
  const imageList=execFileSync('pdfimages',['-list',file],{encoding:'utf8'});
  assert.match(imageList,/\b168\s+168\b/);
- const reportText=execFileSync('pdftotext',[file,'-'],{encoding:'utf8'});
+ const reportText=execFileSync('pdftotext',[file,'-'],{encoding:'utf8'}).replace(/\s+/g,' ');
  assert.match(reportText,/R[ée]publique Islamique de Mauritanie/i);
  assert.match(reportText,/Mohamed Salem/i);
  assert.equal(attempts,before);
@@ -266,10 +268,10 @@ try{
  await evaluate(`(()=>{const key='nataiji-offline-session-v1',s=JSON.parse(localStorage.getItem(key));s.verifiedAt=Date.now()-30*864e5;localStorage.setItem(key,JSON.stringify(s));return true})()`);
  assert.equal((await api('/api/professor/profile')).json.profile.marks.math.old,undefined);
  await record('baseline-offline-grade-staged');
- home();
+ // Keep the legacy renderer foregrounded while its localStorage batch settles.
  // The legacy WebView batches localStorage writes. Prove the legacy fixture
  // survived a process restart before testing its migration across APKs.
- await wait(7000);
+ await wait(12000);
  cdp.close();cdp=null;shell('am','force-stop',pkg);
  await openScreen();await pageReady();
  assert.equal(await draftExam('old'),'12','legacy draft must survive process restart before upgrade');
@@ -298,13 +300,13 @@ try{
  air(false);shell('svc','wifi','enable');
  await until(()=>evaluate('navigator.onLine===true'),'restored Android network',45000);
  await evaluate('navigator.serviceWorker.getRegistration().then(r=>r.update()).then(()=>true)');
- await until(()=>evaluate("caches.keys().then(keys=>keys.includes('nataiji-shell-v229'))"),'candidate Service Worker precache',80000);
+ await until(()=>evaluate("caches.keys().then(keys=>keys.includes('nataiji-shell-v230'))"),'candidate Service Worker precache',80000);
  // Precache creation can precede activation. Use the same update control as users.
  await click('#nataijiUpdateNotice button.primary',true);
  await wait(500);
  cdp.close();
  cdp=await deviceClient();
- await until(()=>evaluate("Array.from(document.scripts).some(s=>s.src.includes('professor-v2.js?v=106'))"),'updated WebView app shell',60000);
+ await until(()=>evaluate("Array.from(document.scripts).some(s=>s.src.includes('professor-v2.js?v=107'))"),'updated WebView app shell',60000);
  assert.equal(await draftExam('old'),'12');
  const resumed=await until(()=>evaluate(`(() => {
   if(document.querySelector('#profSyncStatus')?.getClientRects().length)return 'professor';
@@ -334,7 +336,10 @@ try{
  await click('#pv2StudentSave');
  await click('[data-prof-nav="grades"]');
  await fill('[data-exam][data-sid="'+newId+'"]','15');
- assert.equal(await draftExam(newId),'15');
+ await until(async()=>await draftExam(newId)==='15'&&await evaluate("document.querySelector('#profSyncStatus')?.dataset.state==='pending'",true),'candidate grade durably committed');
+ cdp.close();cdp=null;shell('am','force-stop',pkg);
+ await openScreen();await pageReady();
+ assert.equal(await draftExam(newId),'15','new Android grade must survive immediate force-stop after the local receipt');
  await record('candidate-offline-edit-and-grade',{newId});
  let printFailure;
  try{await verifyOfflinePrint('candidate roster')}catch(error){

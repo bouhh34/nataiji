@@ -2,14 +2,22 @@
 (function(global){
  'use strict';
  class GradeJournal {
-  constructor(storage,userId){
+  constructor(storage,userId,indexedDB,onState){
    this.storage=storage;this.key='nataiji-grade-drafts-v1:'+String(userId);this.prefix=this.key+':row:';
    this.rows=new Map();this.available=true;this.load();
+   this.onState=onState;
+   if(indexedDB){
+    this.committing=true;
+    this.ready=this.openDurable(indexedDB).then(db=>{this.db=db;this.committing=false},()=>{
+     this.durableFailed=true;this.available=false;this.committing=false;
+    });
+    this.lastWrite=this.ready;
+   }
   }
   id(r){return JSON.stringify([String(r.assignmentId),Number(r.term),String(r.studentId)])}
   pair(r){return {test:String(r?.test??''),exam:String(r?.exam??'')}}
   load(){
-   if(!this.available)return;
+   if(this.ready||!this.available)return;
    try{
     const raw=this.storage.getItem(this.key),data=raw?JSON.parse(raw):{version:1,rows:[]};
     if(data.version!==1||!Array.isArray(data.rows))throw Error('draft_invalid');
@@ -30,7 +38,66 @@
     this.rows=rows;
    }catch{this.available=false}
   }
+  async openDurable(indexedDB){
+   const db=await new Promise((resolve,reject)=>{
+    const request=indexedDB.open('nataiji-professor-grade-drafts',1);
+    request.onupgradeneeded=()=>request.result.createObjectStore('accounts');
+    request.onsuccess=()=>resolve(request.result);
+    request.onerror=()=>reject(request.error);
+   });
+   db.onversionchange=()=>db.close();
+   const legacy=[...this.rows.values()];
+   const rows=await new Promise((resolve,reject)=>{
+    const tx=db.transaction('accounts','readwrite',{durability:'strict'}),store=tx.objectStore('accounts');
+    const request=store.get(this.key);
+    request.onsuccess=()=>{
+     if(request.result!==undefined)return;
+     if(!this.available){tx.abort();return}
+     store.put(legacy,this.key);
+    };
+    tx.oncomplete=()=>resolve(request.result??legacy);
+    tx.onabort=()=>reject(tx.error);
+   });
+   this.rows=new Map(rows.map(row=>[this.id(row),row]));
+   this.available=true;
+   this.mirror(rows);
+   return db;
+  }
+  mirror(rows){
+   // Keep the old aggregate readable if a cached shell predates IndexedDB.
+   // IndexedDB remains authoritative on this Android shell.
+   try{
+    const stale=[];
+    for(let i=0;i<this.storage.length;i++){
+     const key=this.storage.key(i);
+     if(key?.startsWith(this.prefix))stale.push(key);
+    }
+    if(rows.length)this.storage.setItem(this.key,JSON.stringify({version:1,rows}));
+    else this.storage.removeItem(this.key);
+    for(const key of stale)this.storage.removeItem(key);
+   }catch{}
+  }
+  commitDurable(){
+   if(this.durableFailed)return false;
+   const rows=this.snapshot();
+   this.committing=true;
+   const commit=this.lastWrite.then(()=>new Promise((resolve,reject)=>{
+    const tx=this.db.transaction('accounts','readwrite',{durability:'strict'});
+    tx.objectStore('accounts').put(rows,this.key);
+    tx.oncomplete=resolve;tx.onabort=()=>reject(tx.error);
+   })).then(()=>{this.available=true;this.mirror(rows)},()=>{this.available=false}).finally(()=>{
+    if(this.lastWrite===commit){this.committing=false;this.onState?.()}
+   });
+   this.lastWrite=commit;
+   return true;
+  }
+  async settled(){
+   let write;
+   do{write=this.lastWrite;if(write)await write}while(write!==this.lastWrite);
+   return this.available;
+  }
   write(id){
+   if(this.ready)return this.commitDurable();
    try{
     if(!this.available)throw Error('draft_unavailable');
     const rowKey=this.prefix+id;
@@ -75,6 +142,7 @@
    return this.write(id);
   }
   clear(){
+   if(this.ready){this.rows.clear();return this.commitDurable()}
    const keys=[];
    if(this.storage.key)for(let i=0;i<this.storage.length;i++){
     const key=this.storage.key(i);

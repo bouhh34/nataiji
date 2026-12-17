@@ -432,8 +432,9 @@ function updateSyncStatus(){
  tr('✓ جميع التغييرات محفوظة على الخادم','✓ Toutes les modifications sont enregistrées sur le serveur');
  const banner=q('#profSyncStatus');if(banner){
   const offline=navigator.onLine===false||window.__nataijiOfflineActive;
-  banner.dataset.state=syncError||rosterError||unavailable?'error':count||offline?'pending':'saved';
+  banner.dataset.state=syncError||rosterError||unavailable?'error':gradeJournal?.committing?'persisting':count||offline?'pending':'saved';
   q('[data-sync-text]',banner).textContent=banner.dataset.state==='error'?text:
+   gradeJournal?.committing?tr('جارٍ حفظ الدرجات على الجهاز…','Enregistrement des notes sur cet appareil…'):
    count?tr('محفوظ محليًا · '+count+' للمزامنة','Enregistré ici · '+count+' à synchroniser'):
    offline?tr('دون اتصال','Hors connexion'):tr('✓ محفوظ','✓ Enregistré');
   banner.title=text;
@@ -472,8 +473,10 @@ async function flushGradeAutosave(){
    syncError=null;
    if(pendingRoster(userId).length&&!await syncRoster())return false;
    while(journal.snapshot().length){
+    if(journal.ready&&!await journal.settled())throw Error('grade_draft_not_committed');
     if(professorUser?.id!==userId||currentUser?.id!==userId||gradeJournal!==journal)throw Object.assign(Error('save_account_changed'),{status:403});
-    const first=journal.snapshot()[0],batch=journal.snapshot().filter(r=>r.assignmentId===first.assignmentId&&r.term===first.term).slice(0,50);
+    const snapshot=journal.snapshot();if(!snapshot.length)break;
+    const first=snapshot[0],batch=snapshot.filter(r=>r.assignmentId===first.assignmentId&&r.term===first.term).slice(0,50);
     const r=await api('/api/professor/assignments/'+encodeURIComponent(first.assignmentId)+'/grades',{method:'PUT',body:JSON.stringify({term:first.term,compact:true,rows:batch.map(row=>({studentId:row.studentId,...row.value,expected:row.expected}))})});
     if(!r?.ok||r.verified!==true||r.assignmentId!==first.assignmentId||r.rowCount!==batch.length)throw Error('professor_grade_verification_failed');
     if(professorUser?.id!==userId||currentUser?.id!==userId||gradeJournal!==journal)throw Object.assign(Error('save_account_changed'),{status:403});
@@ -485,7 +488,8 @@ async function flushGradeAutosave(){
      const record=r.marks[row.studentId].terms[String(row.term)];
      for(const p of [confirmedProfile,profile]){p.marks[row.assignmentId]=p.marks[row.assignmentId]||{};const m=p.marks[row.assignmentId][row.studentId]||(p.marks[row.assignmentId][row.studentId]={terms:{}});m.terms=m.terms||{};m.terms[String(row.term)]=structuredClone(record)}
     }
-    journal.ack(batch);cacheVerifiedProfessorProfile();overlayDrafts();updateSyncStatus()
+    journal.ack(batch);if(journal.ready&&!await journal.settled())throw Error('grade_draft_ack_not_committed');
+    cacheVerifiedProfessorProfile();overlayDrafts();updateSyncStatus()
    }
    syncRetry=0;gradeSavedRevision=gradeEditRevision;return true
   }catch(error){
@@ -544,7 +548,7 @@ window.addEventListener('storage',e=>{
  if(e.key.startsWith(rosterPrefix())){applyLocalRoster();updateSyncStatus();return}
  if(gradeJournal&&(e.key===gradeJournal.key||e.key.startsWith(gradeJournal.prefix))){gradeJournal.load();overlayDrafts();updateSyncStatus()}
 });
-window.addEventListener('beforeunload',e=>{if(gradeJournal?.rows.size&&!gradeJournal.available){e.preventDefault();e.returnValue=''}});
+window.addEventListener('beforeunload',e=>{if(gradeJournal?.rows.size&&(!gradeJournal.available||gradeJournal.committing)){e.preventDefault();e.returnValue=''}});
 function toggleLanguage(){const next=fr()?'ar':'fr';localStorage.setItem('nataiji-lang',next);syncProfessorLanguage();renderCurrent()}
 
 function topbar(title='',subtitle='',home=false){
@@ -978,7 +982,7 @@ function openProfessorDeleteAccount(){
  q('#profDeleteAccountNow',m.wrap).onclick=async()=>{
   const password=q('#profDeletePassword',m.wrap).value,confirm=q('#profDeleteConfirm',m.wrap).value.trim(),msg=q('.professor-msg',m.wrap),btn=q('#profDeleteAccountNow',m.wrap);
   if(!password||!confirm){msg.textContent=tr('أدخل كلمة المرور وكلمة التأكيد.','Saisissez le mot de passe et la confirmation.');return}
-  btn.disabled=true;try{await api('/api/account',{method:'DELETE',body:JSON.stringify({password,confirm})});gradeJournal?.clear();window.nataijiClearSchoolGradeDrafts?.(currentUser?.id);localStorage.removeItem('nataiji-data');localStorage.removeItem('nataiji-active-user');location.reload()}catch(e){msg.textContent=e.code==='bad_password'?tr('كلمة المرور غير صحيحة.','Mot de passe incorrect.'):tr('تعذر حذف الحساب. تحقق من كلمة التأكيد ثم أعد المحاولة.','Impossible de supprimer le compte. Vérifiez la confirmation puis réessayez.')}finally{btn.disabled=false}
+  btn.disabled=true;try{await api('/api/account',{method:'DELETE',body:JSON.stringify({password,confirm})});gradeJournal?.clear();await gradeJournal?.settled();window.nataijiClearSchoolGradeDrafts?.(currentUser?.id);localStorage.removeItem('nataiji-data');localStorage.removeItem('nataiji-active-user');location.reload()}catch(e){msg.textContent=e.code==='bad_password'?tr('كلمة المرور غير صحيحة.','Mot de passe incorrect.'):tr('تعذر حذف الحساب. تحقق من كلمة التأكيد ثم أعد المحاولة.','Impossible de supprimer le compte. Vérifiez la confirmation puis réessayez.')}finally{btn.disabled=false}
  }
 }
 
@@ -1876,7 +1880,11 @@ function chooseAccountType(user){
 }
 async function renderProfessor(user,initialView='home'){
  if(professorUser?.id!==user.id){academicCatalog={version:'',levels:[]};profileRevision='';rosterError=null}
- professorUser=user;gradeJournal=new NataijiGradeJournal(localStorage,user.id);syncError=null;syncProfessorLanguage();hideLegacy();
+ const sameUser=professorUser?.id===user.id;
+ professorUser=user;
+ if(!sameUser||!gradeJournal)gradeJournal=new NataijiGradeJournal(localStorage,user.id,
+  window.Capacitor?.getPlatform?.()==='android'?window.indexedDB:undefined,updateSyncStatus);
+ syncError=null;syncProfessorLanguage();hideLegacy();
  const el=root();
  el.innerHTML=`<div class="professor-loading"><img src="/nataiji-brand-mark.png" width="64" height="64" alt=""><p>${tr('جاري تجهيز فضاء الأستاذ…','Préparation de l’espace professeur…')}</p></div>`;
  function offlineProfile(){
@@ -1889,8 +1897,8 @@ async function renderProfessor(user,initialView='home'){
    applyLocalRoster();overlayDrafts();currentView=initialView;renderCurrent();updateSyncStatus();return true
   }catch{return false}
  }
- if(window.NataijiImportStore){
-  await window.NataijiImportStore.restore(rosterPrefix(user.id)).catch(()=>{});
+ if(gradeJournal.ready||window.NataijiImportStore){
+  await Promise.all([gradeJournal.ready,window.NataijiImportStore?.restore(rosterPrefix(user.id)).catch(()=>{})]);
   if(professorUser!==user||currentUser?.id!==user.id)return;
  }
  if(window.__nataijiOfflineActive&&offlineProfile())return;
