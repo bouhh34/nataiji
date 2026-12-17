@@ -1,0 +1,137 @@
+name: Android emulator release acceptance
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'public/**'
+      - 'src/**'
+      - 'native/android/**'
+      - 'capacitor.config.ts'
+      - 'scripts/*android*'
+      - '.github/workflows/android-release-acceptance.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  acceptance-apks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - run: sdkmanager 'platforms;android-36' 'build-tools;36.0.0'
+      - run: npm ci --no-audit --no-fund
+      - name: Build old and candidate APKs with the same debug signing key
+        run: |
+          git worktree add --detach "$RUNNER_TEMP/nataiji-baseline" 2801f6c86d8de0583855c080521878b1a8036d6c
+          ln -s "$PWD/node_modules" "$RUNNER_TEMP/nataiji-baseline/node_modules"
+          (cd "$RUNNER_TEMP/nataiji-baseline" && node scripts/prepare-student-import.mjs)
+          npx cap add android
+          npx cap sync android
+          node scripts/prepare-android-print.mjs
+          mkdir -p qa-apks
+          cp android/app/src/main/assets/capacitor.config.json "$RUNNER_TEMP/cap-original.json"
+          cp android/app/build.gradle "$RUNNER_TEMP/gradle-original.txt"
+          cp android/app/src/main/AndroidManifest.xml "$RUNNER_TEMP/manifest-original.xml"
+          cp android/app/src/main/res/values/strings.xml "$RUNNER_TEMP/strings-original.xml"
+          mv android/app/src/main/assets/public "$RUNNER_TEMP/nataiji-current-public"
+          cp -a "$RUNNER_TEMP/nataiji-baseline/public" android/app/src/main/assets/public
+          node scripts/prepare-android-acceptance.mjs 101
+          (cd android && ./gradlew assembleDebug --no-daemon)
+          cp android/app/build/outputs/apk/debug/app-debug.apk qa-apks/Nataiji-QA-baseline.apk
+          mv android/app/src/main/assets/public "$RUNNER_TEMP/nataiji-old-public"
+          mv "$RUNNER_TEMP/nataiji-current-public" android/app/src/main/assets/public
+          cp "$RUNNER_TEMP/cap-original.json" android/app/src/main/assets/capacitor.config.json
+          cp "$RUNNER_TEMP/gradle-original.txt" android/app/build.gradle
+          cp "$RUNNER_TEMP/manifest-original.xml" android/app/src/main/AndroidManifest.xml
+          cp "$RUNNER_TEMP/strings-original.xml" android/app/src/main/res/values/strings.xml
+          # Rebuild generated sources from the clean Capacitor template before tailoring the candidate.
+          rm -f android/app/src/main/java/mr/nataiji/app/MainActivity.java
+          printf '%s\n' 'package mr.nataiji.app;' 'import com.getcapacitor.BridgeActivity;' 'public class MainActivity extends BridgeActivity {}' > android/app/src/main/java/mr/nataiji/app/MainActivity.java
+          node scripts/prepare-android-print.mjs
+          node scripts/prepare-android-acceptance.mjs 102
+          (cd android && ./gradlew assembleDebug --no-daemon)
+          cp android/app/build/outputs/apk/debug/app-debug.apk qa-apks/Nataiji-QA-candidate.apk
+          apksigner="$ANDROID_HOME/build-tools/36.0.0/apksigner"
+          "$apksigner" verify qa-apks/Nataiji-QA-baseline.apk
+          "$apksigner" verify qa-apks/Nataiji-QA-candidate.apk
+          (cd qa-apks && sha256sum *.apk > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nataiji-acceptance-apks
+          path: qa-apks/
+          if-no-files-found: error
+          retention-days: 14
+
+  android-device:
+    runs-on: ubuntu-latest
+    needs: acceptance-apks
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: android_qa
+          POSTGRES_DB: android_qa
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      DATABASE_URL: postgres://postgres:android_qa@127.0.0.1:5432/android_qa
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - uses: actions/download-artifact@v4
+        with:
+          name: nataiji-acceptance-apks
+          path: qa-apks
+      - run: npm ci --no-audit --no-fund
+      - name: Prepare disposable old and candidate WebView backend
+        run: |
+          git worktree add --detach "$RUNNER_TEMP/nataiji-baseline" 2801f6c86d8de0583855c080521878b1a8036d6c
+          ln -s "$PWD/node_modules" "$RUNNER_TEMP/nataiji-baseline/node_modules"
+          (cd "$RUNNER_TEMP/nataiji-baseline" && node scripts/prepare-student-import.mjs)
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq poppler-utils
+      - name: Enable KVM for the isolated emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-nataiji-kvm.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Reboot, update APK, synchronize and print in Android WebView
+        uses: ReactiveCircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          emulator-options: -no-snapshot -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
+          script: node scripts/android-release-acceptance.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: nataiji-android-acceptance-evidence
+          path: qa-evidence/
+          if-no-files-found: ignore

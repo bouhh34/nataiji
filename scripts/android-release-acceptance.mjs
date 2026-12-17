@@ -1,0 +1,250 @@
+import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+import fs from 'node:fs/promises';
+import http from 'node:http';
+import path from 'node:path';
+import {execFileSync,spawn} from 'node:child_process';
+import {setTimeout as wait} from 'node:timers/promises';
+import pg from 'pg';
+
+const root=process.cwd(), evidence=path.join(root,'qa-evidence');
+const serial=process.env.ANDROID_SERIAL||'emulator-5554';
+const pkg='mr.nataiji.app.qa',origin='http://127.0.0.1:3222';
+if(!/^emulator-\d+$/.test(serial)||!process.env.RUNNER_TEMP||!process.env.DATABASE_URL)throw Error('This test requires the isolated GitHub Android emulator');
+assert.equal(new URL(process.env.DATABASE_URL).hostname,'127.0.0.1');
+const adb=(...args)=>execFileSync('adb',['-s',serial,...args],{timeout:45000,maxBuffer:4000000,stdio:['ignore','pipe','pipe']});
+const shell=(...args)=>adb('shell',...args).toString().trim();
+const air=enabled=>shell('cmd','connectivity','airplane-mode',enabled?'enable':'disable');
+const apk=name=>path.join(root,'qa-apks','Nataiji-QA-'+name+'.apk');
+const db=new pg.Pool({connectionString:process.env.DATABASE_URL});
+const email='android-'+crypto.randomUUID()+'@example.com',password='Android-Acceptance-9021';
+let server, activePort=3223, blockWrites=false, mutations=0;
+const children=[];
+const proxy=http.createServer((incoming,outgoing)=>{
+ if(/\/(?:grades|roster)(?:\?|$)/.test(incoming.url)&&incoming.method==='PUT'){
+  if(blockWrites){outgoing.writeHead(503,{'Content-Type':'application/json'}).end('{"error":"qa_writes_paused"}');return}
+  mutations++;
+ }
+ const remote=http.request({hostname:'127.0.0.1',port:activePort,path:incoming.url,method:incoming.method,headers:incoming.headers},response=>{
+  outgoing.writeHead(response.statusCode,response.headers);response.pipe(outgoing);
+ });
+ remote.on('error',()=>{if(!outgoing.headersSent)outgoing.writeHead(502);outgoing.end()});
+ incoming.pipe(remote);
+});
+let cdp;
+await fs.mkdir(evidence,{recursive:true});
+const events=[];
+async function record(stage,data={}){
+ events.push({stage,...data});
+ console.log(stage,JSON.stringify(data));
+ await fs.writeFile(path.join(evidence,'events.json'),JSON.stringify(events,null,2));
+}
+const until=async (work,label,ms=35000)=>{
+ const deadline=Date.now()+ms;let last;
+ while(Date.now()<deadline){
+  try{const result=await work();if(result)return result}catch(error){last=error.message}
+  await wait(350);
+ }
+ throw Error(label+' timed out'+(last?' ('+last+')':''));
+};
+async function startApp(port,cwd){
+ const log=await fs.open(path.join(evidence,'backend-'+port+'.log'),'w');
+ const child=spawn(process.execPath,['--import','./src/gmail-mail-bridge.js','src/server.js'],{cwd,env:{...process.env,PORT:String(port),NODE_ENV:'test'},stdio:['ignore',log.fd,log.fd]});
+ children.push(child);await log.close();
+ await until(async()=> (await fetch('http://127.0.0.1:'+port+'/health')).ok,'local backend');
+}
+async function deviceClient(){
+ const pid=await until(()=>shell('pidof',pkg).split(' ')[0],'Android process');
+ adb('forward','tcp:9222','localabstract:webview_devtools_remote_'+pid);
+ const target=await until(async()=> (await (await fetch('http://127.0.0.1:9222/json/list')).json()).find(page=>page.type==='page'&&page.url.startsWith(origin)),'embedded WebView');
+ const ws=new WebSocket(target.webSocketDebuggerUrl);
+ await new Promise((resolve,reject)=>{ws.addEventListener('open',resolve,{once:true});ws.addEventListener('error',reject,{once:true})});
+ const pending=new Map();let id=0;
+ ws.addEventListener('message',event=>{
+  const message=JSON.parse(event.data),entry=pending.get(message.id);
+  if(!entry)return;
+  pending.delete(message.id);clearTimeout(entry.timeout);
+  if(message.error)entry.reject(Error(message.error.message));else entry.resolve(message.result);
+ });
+ return {close:()=>ws.close(),send:(method,params={})=>new Promise((resolve,reject)=>{
+  const n=++id,timeout=setTimeout(()=>{pending.delete(n);reject(Error(method+' timed out'))},6000);
+  pending.set(n,{resolve,reject,timeout});ws.send(JSON.stringify({id:n,method,params}));
+ })};
+}
+async function evaluate(expression){
+ const reply=await cdp.send('Runtime.evaluate',{expression,awaitPromise:true,returnByValue:true,userGesture:true});
+ if(reply.exceptionDetails)throw Error(reply.exceptionDetails.exception?.description||reply.exceptionDetails.text);
+ return reply.result.value;
+}
+async function pageReady(){await until(()=>evaluate("Boolean(document.querySelector('#profSyncStatus'))"),'professor screen',60000)}
+async function openScreen(){
+ cdp?.close();cdp=null;
+ shell('am','start','-n',pkg+'/mr.nataiji.app.MainActivity');
+ cdp=await deviceClient();
+}
+async function click(selector){
+ const sel=JSON.stringify(selector);
+ await until(()=>evaluate(`(()=>{const el=document.querySelector(${sel});if(!el||el.disabled||!el.getClientRects().length)return false;el.click();return true})()`),'tap '+selector);
+}
+async function fill(selector,value){
+ const sel=JSON.stringify(selector),input=JSON.stringify(value);
+ await until(()=>evaluate(`(()=>{const el=document.querySelector(${sel});if(!el)return false;el.value=${input};el.dispatchEvent(new Event('input',{bubbles:true}));return true})()`),'fill '+selector);
+}
+let cookie='';
+async function api(p,method='GET',data){
+ const r=await fetch('http://127.0.0.1:'+activePort+p,{method,headers:{cookie,'content-type':'application/json'},body:data===undefined?undefined:JSON.stringify(data)});
+ if(r.headers.get('set-cookie'))cookie=r.headers.get('set-cookie').split(';')[0];
+ return {status:r.status,json:await r.json()};
+}
+const form=async()=>{
+ await fill('#auth2Form input[name="identifier"]',email);
+ await fill('#auth2Form input[name="password"]',password);
+ await click('#auth2Form .auth-submit');
+};
+const home=()=>shell('input','keyevent','KEYCODE_HOME');
+async function capture(name){await fs.writeFile(path.join(evidence,name+'.png'),adb('exec-out','screencap','-p'))}
+async function tapSystem(pattern,label){
+ const node=await until(()=>{
+  shell('uiautomator','dump','/sdcard/window.xml');
+  const xml=shell('cat','/sdcard/window.xml');
+  return [...xml.matchAll(/<node\b[^>]*>/g)].map(m=>m[0]).find(item=>pattern.test(item)&&/enabled="true"/.test(item)&&/bounds="\[\d+,\d+\]\[\d+,\d+\]"/.test(item));
+ },label,45000);
+ const bounds=/bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/.exec(node).slice(1).map(Number);
+ shell('input','tap',String(Math.floor((bounds[0]+bounds[2])/2)),String(Math.floor((bounds[1]+bounds[3])/2)));
+}
+try{
+ assert.match(shell('getprop','ro.kernel.qemu'),/^1$/);
+ await record('android-device',{release:shell('getprop','ro.build.version.release'),webview:shell('dumpsys','webviewupdate').split('\n').find(line=>line.includes('Current WebView package'))?.trim()});
+ await startApp(3223,path.join(process.env.RUNNER_TEMP,'nataiji-baseline'));
+ await startApp(3224,root);
+ server=await new Promise(resolve=>{const s=proxy.listen(3222,'127.0.0.1',()=>resolve(s))});
+ adb('reverse','tcp:3222','tcp:3222');
+ assert.equal((await api('/api/auth/register','POST',{name:'Android QA',email,password})).status,201);
+ const account=(await api('/api/account/profile-type','POST',{type:'professor'})).json.user;
+ const classes=[
+  {id:'a',name:'2AS Android',levelCode:'2AS',managementMode:'individual',students:[
+   {id:'old',name:'محمد سالم',nameFr:'Mohamed Salem',callNumber:1},
+   {id:'absent',name:'التلميذ الغائب',nameFr:'Absent Fixture',callNumber:2},
+   {id:'zero',name:'التلميذ صفر',nameFr:'Zero Fixture',callNumber:3},
+   {id:'blank',name:'التلميذ غير المكتمل',nameFr:'Blank Fixture',callNumber:4}
+  ]},
+  {id:'own',name:'2AS Own',levelCode:'2AS',managementMode:'own',students:[{id:'own-pupil',name:'تلميذ المواد',callNumber:1}]},
+  {id:'shared',name:'2AS Shared',levelCode:'2AS',managementMode:'own',students:[{id:'shared-pupil',name:'تلميذ مشترك',callNumber:1}]}
+ ];
+ const assignments=classes.map(cls=>({id:cls.id==='a'?'math':'math-'+cls.id,classId:cls.id,subject:'Mathématiques',subjectKey:'math'}));
+ assert.equal((await api('/api/professor/profile','PUT',{profile:{schoolName:'Android Test',year:'2026-2027',onboardingComplete:true,classes,assignments}})).status,200);
+ assert.equal((await api('/api/professor/classes/shared/share','POST',{})).status,201);
+ assert.equal((await api('/api/professor/assignments/math/grades','PUT',{term:1,rows:[{studentId:'absent',test:'ABSENT',exam:'ABSENT'},{studentId:'zero',test:'0',exam:'0'}]})).status,200);
+
+ adb('install','-r',apk('baseline'));
+ await openScreen();
+ await form();await pageReady();
+ await until(()=>evaluate('!!navigator.serviceWorker.controller'),'baseline Service Worker cache',60000);
+ const session=await cdp.send('Network.getCookies',{urls:[origin]});
+ const token=session.cookies.find(entry=>entry.name==='nataiji_session').value;
+ const journalKey='nataiji-grade-drafts-v1:'+account.id;
+ const journal=()=>evaluate('JSON.parse(localStorage.getItem('+JSON.stringify(journalKey)+')||"{\\"rows\\":[]}")');
+ const draftExam=(id)=>journal().then(j=>j.rows.find(r=>r.studentId===id)?.value?.exam);
+ await click('[data-prof-nav="grades"]');
+ air(true);shell('svc','wifi','disable');adb('reverse','--remove','tcp:3222');
+ await until(()=>evaluate('navigator.onLine===false'),'airplane mode detected in baseline WebView');
+ await fill('[data-exam][data-sid="old"]','12');
+ await until(async()=>await draftExam('old')==='12','old APK grade draft persisted');
+ await evaluate(`(()=>{const key='nataiji-offline-session-v1',s=JSON.parse(localStorage.getItem(key));s.verifiedAt=Date.now()-30*864e5;localStorage.setItem(key,JSON.stringify(s));return true})()`);
+ assert.equal((await api('/api/professor/profile')).json.profile.marks.math.old,undefined);
+ await record('baseline-offline-grade-persisted');
+ cdp.close();cdp=null;home();shell('am','force-stop',pkg);
+ adb('install','-r',apk('candidate'));
+ assert.match(shell('dumpsys','package',pkg),/versionCode=102\b/);
+ adb('reboot');
+ await until(()=>shell('getprop','sys.boot_completed')==='1','Android reboot',120000);
+ assert.equal(shell('settings','get','global','airplane_mode_on'),'1');
+ shell('wm','dismiss-keyguard');
+ await openScreen();await pageReady();
+ await click('[data-prof-nav="grades"]');
+ assert.equal(await draftExam('old'),'12');
+ assert.equal(await evaluate('window.__nataijiOfflineActive'),true);
+ await record('apk-upgrade-and-android-reboot-preserved-day-30-draft');
+
+ activePort=3224;blockWrites=true;
+ adb('reverse','tcp:3222','tcp:3222');
+ air(false);shell('svc','wifi','enable');
+ await until(()=>evaluate('navigator.onLine===true'),'restored Android network',45000);
+ await evaluate('navigator.serviceWorker.getRegistration().then(r=>r.update()).then(()=>true)');
+ await until(()=>evaluate("caches.keys().then(keys=>keys.includes('nataiji-shell-v224'))"),'candidate Service Worker precache',80000);
+ await cdp.send('Page.reload');
+ await pageReady();
+ assert.equal(await draftExam('old'),'12');
+ await until(()=>evaluate("Array.from(document.scripts).some(s=>s.src.includes('professor-v2.js?v=102'))"),'updated WebView app shell');
+ await record('service-worker-update-preserved-draft');
+ air(true);shell('svc','wifi','disable');adb('reverse','--remove','tcp:3222');
+ await until(()=>evaluate('navigator.onLine===false'),'candidate airplane mode');
+ await click('[data-prof-nav="students"]');
+ await click('[data-manage-class="a"]');
+ await click('#pv2AddStudent');
+ await fill('#pv2StudentName','محمد سالم');
+ await fill('#pv2StudentNameFr','Mohamed Salem');
+ await fill('#pv2StudentNns','N-ANDROID');
+ await click('#pv2StudentSave');
+ await until(()=>evaluate("document.querySelectorAll('.prof-student-row').length===5"),'offline pupil list');
+ const newId=await evaluate(`Object.entries(localStorage).filter(([key])=>key.startsWith('nataiji-professor-roster-v1:')).flatMap(([,value])=>JSON.parse(value).changes).find(change=>change.student.nns==='N-ANDROID').student.id`);
+ await click('[data-edit-student="'+newId+'"]');
+ await fill('#pv2StudentNameFr','Mohamed Salem Android');
+ await click('#pv2StudentSave');
+ await click('[data-prof-nav="grades"]');
+ await fill('[data-exam][data-sid="'+newId+'"]','15');
+ assert.equal(await draftExam(newId),'15');
+ await record('candidate-offline-edit-and-grade',{newId});
+ await click('[data-prof-nav="reports"]');
+ await click('[data-report-section="individual"]');
+ await click('#pv2PrintClass');
+ await tapSystem(/resource-id="[^"]*:id\/print_button"/,'Android PrintManager Save as PDF');
+ await tapSystem(/resource-id="[^"]*:id\/action_menu_save"|text="SAVE"|text="Save"/,'Android document Save button');
+ const pdfPath=await until(()=>shell('find','/sdcard/Download','/sdcard/Documents','-name','*.pdf','2>/dev/null').split('\n').find(Boolean),'saved Android PDF');
+ adb('pull',pdfPath,path.join(evidence,'android-offline-first-print.pdf'));
+ const imageList=execFileSync('pdfimages',['-list',path.join(evidence,'android-offline-first-print.pdf')],{encoding:'utf8'});
+ assert.match(imageList,/\b168\s+168\b/);
+ await fs.writeFile(path.join(evidence,'pdf-images.txt'),imageList);
+ await record('native-offline-pdf-first-attempt-with-seal');
+
+ const tokenHash=crypto.createHash('sha256').update(token).digest('hex');
+ await db.query("UPDATE kv_store SET expires_at=now()-interval '30 days' WHERE key=$1",['nataiji:session:'+tokenHash]);
+ await db.query("UPDATE kv_store SET expires_at=now()-interval '30 days' WHERE key LIKE 'nataiji:session:%'");
+ const writesBefore=mutations;
+ blockWrites=false;
+ adb('reverse','tcp:3222','tcp:3222');
+ air(false);shell('svc','wifi','enable');home();await openScreen();
+ await until(()=>evaluate("Boolean(document.querySelector('#auth2Form input[name=identifier]'))"),'reauthentication after expiry',60000);
+ assert.equal(mutations,writesBefore,'no writes using the expired session');
+ assert.equal(await draftExam(newId),'15');
+ await form();await pageReady();
+ await until(()=>evaluate("document.querySelector('#profSyncStatus')?.dataset.state==='saved'"),'queue fully verified',60000);
+ const final=(await api('/api/professor/profile')).json.profile;
+ assert.equal(final.classes[0].students.length,5);
+ assert.equal(final.classes[0].students.find(row=>row.id===newId).nameFr,'Mohamed Salem Android');
+ assert.equal(final.marks.math.old.terms['1'].exam,'12');
+ assert.equal(final.marks.math[newId].terms['1'].exam,'15');
+ await record('reauthenticated-and-verified-server-roster-and-grades');
+ await click('[data-prof-nav="reports"]');
+ for(const [mode,id] of [['own','own'],['individual','a'],['collective','shared']]){
+  await click('[data-report-section="'+mode+'"]');
+  await until(()=>evaluate(`(()=>{const el=document.querySelector('#pv2ResultsClass');if(!el||!Array.from(el.options).some(o=>o.value===${JSON.stringify(id)}))return false;el.value=${JSON.stringify(id)};el.dispatchEvent(new Event('change'));return true})()`),'select '+mode+' report');
+  await until(()=>evaluate("Boolean(document.querySelector('#pv2ReportBulletins'))"),mode+' confirmed report');
+ }
+ const results=(await api('/api/professor/classes/a/results?term=1&mode=own')).json.students;
+ assert.equal(results.find(row=>row.student.id==='absent').absentFromExams,true);
+ assert.equal(results.find(row=>row.student.id==='zero').absentFromExams,false);
+ assert.notEqual(results.find(row=>row.student.id==='zero').rank,null);
+ assert.equal(results.find(row=>row.student.id==='blank').rank,null);
+ await record('android-report-modes-zero-absence-and-blank');
+}catch(error){
+ await record('failed',{error:error.message});
+ await capture('failure-screen').catch(()=>{});
+ try{await fs.writeFile(path.join(evidence,'android-logcat.txt'),adb('logcat','-d','-t','350'))}catch{}
+ throw error;
+}finally{
+ cdp?.close();
+ server?.close();
+ for(const child of children)child.kill('SIGTERM');
+ await db.end();
+}
