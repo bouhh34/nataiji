@@ -271,9 +271,11 @@ try{
   install('candidate');
   await openScreen();await form();await pageReady();
   await until(()=>evaluate('!!navigator.serviceWorker.controller',true),'candidate worker control',60000);
-  air(true);shell('svc','wifi','disable');adb('reverse','--remove','tcp:3222');
+  blockWrites=true;
+  air(true);shell('svc','wifi','disable');adb('reverse','--remove','tcp:3222');proxy.closeAllConnections();
   await until(()=>evaluate('navigator.onLine===false',true),'airplane mode before first print');
   await verifyDurableGrade(account.id,'old','15');
+  assert.equal((await api('/api/professor/profile')).json.profile.marks.math.old,undefined);
   await verifyOfflinePrint('candidate after offline grade restart');
  }else{
  install('baseline');
@@ -284,7 +286,10 @@ try{
  const token=session.cookies.find(entry=>entry.name==='nataiji_session').value;
  const draftExam=id=>readDraftExam(account.id,id);
  await click('[data-prof-nav="grades"]');
- air(true);shell('svc','wifi','disable');adb('reverse','--remove','tcp:3222');
+ // An already-open emulator loopback connection can outlive adb reverse removal.
+ // Reject mutations too, so this fixture cannot upload even across a radio transition.
+ blockWrites=true;
+ air(true);shell('svc','wifi','disable');adb('reverse','--remove','tcp:3222');proxy.closeAllConnections();
  await until(()=>evaluate('navigator.onLine===false'),'airplane mode detected in baseline WebView');
  await fill('[data-exam][data-sid="old"]','12');
  await until(async()=>await draftExam('old')==='12','old APK grade draft persisted');
