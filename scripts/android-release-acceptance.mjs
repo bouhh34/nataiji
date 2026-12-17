@@ -79,9 +79,17 @@ async function evaluate(expression){
 async function pageReady(){await until(()=>evaluate("Boolean(document.querySelector('#profSyncStatus'))"),'professor screen',60000)}
 async function openScreen(){
  cdp?.close();cdp=null;
- shell('am','start','-n',pkg+'/mr.nataiji.app.MainActivity');
+ const component=pkg+'/mr.nataiji.app.MainActivity';
+ await until(()=>{
+  // ADB and sys.boot_completed can become available before Android restores
+  // the current user's package and launcher state.
+  const launch=shell('am','start','-W','-n',component);
+  if(!/Status: ok|Activity not started/.test(launch))throw Error(launch);
+  return true;
+ },'launch installed Android activity',90000);
  cdp=await deviceClient();
 }
+function install(name){assert.match(adb('install','-r',apk(name)).toString(),/\bSuccess\b/)}
 async function click(selector){
  const sel=JSON.stringify(selector);
  await until(()=>evaluate(`(()=>{const el=document.querySelector(${sel});if(!el||el.disabled||!el.getClientRects().length)return false;el.click();return true})()`),'tap '+selector);
@@ -136,7 +144,7 @@ try{
  assert.equal((await api('/api/professor/classes/shared/share','POST',{})).status,201);
  assert.equal((await api('/api/professor/assignments/math/grades','PUT',{term:1,rows:[{studentId:'absent',test:'ABSENT',exam:'ABSENT'},{studentId:'zero',test:'0',exam:'0'}]})).status,200);
 
- adb('install','-r',apk('baseline'));
+ install('baseline');
  await openScreen();
  await form();await pageReady();
  await until(()=>evaluate('!!navigator.serviceWorker.controller'),'baseline Service Worker cache',60000);
@@ -154,7 +162,7 @@ try{
  assert.equal((await api('/api/professor/profile')).json.profile.marks.math.old,undefined);
  await record('baseline-offline-grade-persisted');
  cdp.close();cdp=null;home();shell('am','force-stop',pkg);
- adb('install','-r',apk('candidate'));
+ install('candidate');
  assert.match(shell('dumpsys','package',pkg),/versionCode=102\b/);
  adb('reboot');
  await until(()=>shell('getprop','sys.boot_completed')==='1','Android reboot',120000);
