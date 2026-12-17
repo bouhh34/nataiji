@@ -90,9 +90,13 @@ async function openScreen(){
  cdp=await deviceClient();
 }
 function install(name){assert.match(adb('install','-r',apk(name)).toString(),/\bSuccess\b/)}
-async function click(selector){
+async function click(selector,navigates=false){
  const sel=JSON.stringify(selector);
- await until(()=>evaluate(`(()=>{const el=document.querySelector(${sel});if(!el||el.disabled||!el.getClientRects().length)return false;el.click();return true})()`),'tap '+selector);
+ // A login or update click can replace the execution context before CDP
+ // acknowledges the command. Acknowledge dispatch before running handlers;
+ // each caller still checks the real UI or durable data after the click.
+ const action=navigates?'setTimeout(()=>el.click(),150)':'el.click()';
+ await until(()=>evaluate(`(()=>{const el=document.querySelector(${sel});if(!el||el.disabled||!el.getClientRects().length)return false;${action};return true})()`),'dispatch tap '+selector);
 }
 async function fill(selector,value){
  const sel=JSON.stringify(selector),input=JSON.stringify(value);
@@ -107,7 +111,7 @@ async function api(p,method='GET',data){
 const form=async()=>{
  await fill('#auth2Form input[name="identifier"]',email);
  await fill('#auth2Form input[name="password"]',password);
- await click('#auth2Form .auth-submit');
+ await click('#auth2Form .auth-submit',true);
 };
 const home=()=>shell('input','keyevent','KEYCODE_HOME');
 async function capture(name){await fs.writeFile(path.join(evidence,name+'.png'),adb('exec-out','screencap','-p'))}
@@ -181,7 +185,8 @@ try{
  await evaluate('navigator.serviceWorker.getRegistration().then(r=>r.update()).then(()=>true)');
  await until(()=>evaluate("caches.keys().then(keys=>keys.includes('nataiji-shell-v225'))"),'candidate Service Worker precache',80000);
  // Precache creation can precede activation. Use the same update control as users.
- await click('#nataijiUpdateNotice button.primary');
+ await click('#nataijiUpdateNotice button.primary',true);
+ await wait(500);
  cdp.close();
  cdp=await deviceClient();
  await until(()=>evaluate("Array.from(document.scripts).some(s=>s.src.includes('professor-v2.js?v=103'))"),'updated WebView app shell',60000);
