@@ -49,3 +49,24 @@ test('native report markup embeds the seal once even across two pages',()=>{
  assert.equal((multiple.match(/data:image\/webp;base64,/g)||[]).length,1);
  assert.equal((multiple.match(/<use href="#nataiji-seal-image"/g)||[]).length,2);
 });
+
+test('queued edits follow a remapped auto-call without changing explicit call edits',()=>{
+ const source=fs.readFileSync(new URL('../public/professor-v2.js',import.meta.url),'utf8');
+ const helper=source.slice(source.indexOf('function rebaseRosterCall'),source.indexOf('async function syncRoster'));
+ const seed=pupil('new','NNS-1',2),later={...seed,name:'Updated'},manual={...later,callNumber:8};
+ const edits=[
+  {key:'edit-name',createdAt:2,classId:'class',changes:[{expected:seed,student:later}]},
+  {key:'edit-call',createdAt:3,classId:'class',changes:[{expected:later,student:manual}]},
+  {key:'other-room',createdAt:4,classId:'other',changes:[{expected:seed,student:later}]}
+ ];
+ const stored=new Map(edits.map(row=>[row.key,JSON.stringify(row)]));
+ const ctx={pendingRoster:()=>structuredClone(edits),localStorage:{getItem:key=>stored.get(key),setItem:(key,value)=>stored.set(key,value)}};
+ vm.runInNewContext(helper,ctx);
+ ctx.reconcileQueuedRosterCalls('owner',{createdAt:1,classId:'class',changes:[{expected:null,student:seed,autoCall:true}]},new Map([[seed.id,{...seed,callNumber:4}]]));
+ const read=key=>JSON.parse(stored.get(key)).changes[0];
+ assert.equal(read('edit-name').expected.callNumber,4);
+ assert.equal(read('edit-name').student.callNumber,4);
+ assert.equal(read('edit-call').expected.callNumber,4);
+ assert.equal(read('edit-call').student.callNumber,8);
+ assert.equal(read('other-room').expected.callNumber,2);
+});

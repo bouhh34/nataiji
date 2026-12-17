@@ -257,10 +257,38 @@ function retryRoster(){
 }
 function enqueueRoster(classId,changes,contacts=[]){
  const key=rosterPrefix()+uid();
- localStorage.setItem(key,JSON.stringify({classId,changes,contacts,createdAt:Date.now()}));
+ const previous=pendingRoster().at(-1)?.createdAt||0;
+ localStorage.setItem(key,JSON.stringify({classId,changes,contacts,createdAt:Math.max(Date.now(),previous+1)}));
  applyLocalRoster();
  updateSyncStatus();
  void syncRoster();
+}
+function rebaseRosterCall(changes,requested,saved){
+ const fields=['id','name','nameFr','nns','birthDate','sex'];
+ return changes.map(change=>{
+  const baseline=change.expected;
+  if(!baseline||baseline.callNumber!==requested.callNumber||!fields.every(field=>String(baseline[field]??'')===String(requested[field]??'')))return change;
+  return {...change,expected:{...baseline,callNumber:saved.callNumber},student:change.student.callNumber===requested.callNumber?{...change.student,callNumber:saved.callNumber}:change.student};
+ });
+}
+function reconcileQueuedRosterCalls(userId,operation,changed){
+ const later=pendingRoster(userId).filter(row=>row.createdAt>operation.createdAt&&row.classId===operation.classId);
+ for(const {student,expected,autoCall} of operation.changes){
+  let requested=student,saved=changed.get(student.id);
+  if(!autoCall||expected||!saved||requested.callNumber===saved.callNumber)continue;
+  for(const row of later){
+   const rebased=rebaseRosterCall(row.changes,requested,saved);
+   const updated=rebased.findIndex((change,index)=>change!==row.changes[index]);
+   if(updated<0)continue;
+   const {key,...data}=row;
+   if(!localStorage.getItem(key))continue;
+   localStorage.setItem(key,JSON.stringify({...data,changes:rebased}));
+   requested=row.changes[updated].student;
+   saved=rebased[updated].student;
+   row.changes=rebased;
+   if(requested.callNumber===saved.callNumber)break;
+  }
+ }
 }
 async function syncRoster(){
  if(rosterFlush)return rosterFlush;
@@ -272,9 +300,12 @@ async function syncRoster(){
   let processing;
   try{
    rosterError=null;
-   for(const operation of operations){
-    processing=operation;
+   for(const entry of operations){
     if(!current())return false;
+    const stored=localStorage.getItem(entry.key);
+    if(!stored)continue;
+    const operation={key:entry.key,...JSON.parse(stored)};
+    processing=operation;
     const classId=operation.classId;
     const r=await api('/api/professor/classes/'+encodeURIComponent(classId)+'/roster',{method:'PUT',body:JSON.stringify({changes:operation.changes})});
     if(!current())return false;
@@ -291,6 +322,7 @@ async function syncRoster(){
      profileRevision=r.revision;
      cacheVerifiedProfessorProfile();
     }
+    reconcileQueuedRosterCalls(userId,operation,changed);
     for(const contact of operation.contacts||[]){
      await api('/api/family/contacts',{method:'PUT',body:JSON.stringify({classId,...contact,consent:true})});
      if(!current())return false;

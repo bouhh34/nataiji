@@ -171,11 +171,11 @@ try{
  air(false);shell('svc','wifi','enable');
  await until(()=>evaluate('navigator.onLine===true'),'restored Android network',45000);
  await evaluate('navigator.serviceWorker.getRegistration().then(r=>r.update()).then(()=>true)');
- await until(()=>evaluate("caches.keys().then(keys=>keys.includes('nataiji-shell-v224'))"),'candidate Service Worker precache',80000);
+ await until(()=>evaluate("caches.keys().then(keys=>keys.includes('nataiji-shell-v225'))"),'candidate Service Worker precache',80000);
  await cdp.send('Page.reload');
  await pageReady();
  assert.equal(await draftExam('old'),'12');
- await until(()=>evaluate("Array.from(document.scripts).some(s=>s.src.includes('professor-v2.js?v=102'))"),'updated WebView app shell');
+ await until(()=>evaluate("Array.from(document.scripts).some(s=>s.src.includes('professor-v2.js?v=103'))"),'updated WebView app shell');
  await record('service-worker-update-preserved-draft');
  air(true);shell('svc','wifi','disable');adb('reverse','--remove','tcp:3222');
  await until(()=>evaluate('navigator.onLine===false'),'candidate airplane mode');
@@ -195,18 +195,28 @@ try{
  await fill('[data-exam][data-sid="'+newId+'"]','15');
  assert.equal(await draftExam(newId),'15');
  await record('candidate-offline-edit-and-grade',{newId});
- await click('[data-prof-nav="reports"]');
- await click('[data-report-section="individual"]');
- await click('#pv2PrintClass');
- await tapSystem(/resource-id="[^"]*:id\/print_button"/,'Android PrintManager Save as PDF');
- await tapSystem(/resource-id="[^"]*:id\/action_menu_save"|text="SAVE"|text="Save"/,'Android document Save button');
- const pdfPath=await until(()=>shell('find','/sdcard/Download','/sdcard/Documents','-name','*.pdf','2>/dev/null').split('\n').find(Boolean),'saved Android PDF');
- adb('pull',pdfPath,path.join(evidence,'android-offline-first-print.pdf'));
- const imageList=execFileSync('pdfimages',['-list',path.join(evidence,'android-offline-first-print.pdf')],{encoding:'utf8'});
- assert.match(imageList,/\b168\s+168\b/);
- await fs.writeFile(path.join(evidence,'pdf-images.txt'),imageList);
- await record('native-offline-pdf-first-attempt-with-seal');
+ let printFailure;
+ try{
+  await click('[data-prof-nav="reports"]');
+  await click('[data-report-section="individual"]');
+  await click('#pv2PrintClass');
+  await tapSystem(/resource-id="[^"]*:id\/print_button"/,'Android PrintManager Save as PDF');
+  await tapSystem(/resource-id="[^"]*:id\/action_menu_save"|text="SAVE"|text="Save"/,'Android document Save button');
+  const pdfPath=await until(()=>shell('find','/sdcard/Download','/sdcard/Documents','-name','*.pdf','2>/dev/null').split('\n').find(Boolean),'saved Android PDF');
+  adb('pull',pdfPath,path.join(evidence,'android-offline-first-print.pdf'));
+  const imageList=execFileSync('pdfimages',['-list',path.join(evidence,'android-offline-first-print.pdf')],{encoding:'utf8'});
+  assert.match(imageList,/\b168\s+168\b/);
+  await fs.writeFile(path.join(evidence,'pdf-images.txt'),imageList);
+  await record('native-offline-pdf-first-attempt-with-seal');
 
+ }catch(error){
+  printFailure=error;
+  await record('native-offline-print-failed',{error:error.message});
+  await capture('print-failure').catch(()=>{});
+  shell('input','keyevent','KEYCODE_BACK');
+ }
+ const peer={student:{id:'concurrent',name:'طالب جهاز ثان',nameFr:'Concurrent Device',nns:'N-PEER',callNumber:5},expected:null,autoCall:false};
+ assert.equal((await api('/api/professor/classes/a/roster','PUT',{changes:[peer]})).status,200);
  const tokenHash=crypto.createHash('sha256').update(token).digest('hex');
  await db.query("UPDATE kv_store SET expires_at=now()-interval '30 days' WHERE key=$1",['nataiji:session:'+tokenHash]);
  await db.query("UPDATE kv_store SET expires_at=now()-interval '30 days' WHERE key LIKE 'nataiji:session:%'");
@@ -220,7 +230,8 @@ try{
  await form();await pageReady();
  await until(()=>evaluate("document.querySelector('#profSyncStatus')?.dataset.state==='saved'"),'queue fully verified',60000);
  const final=(await api('/api/professor/profile')).json.profile;
- assert.equal(final.classes[0].students.length,5);
+ assert.equal(final.classes[0].students.length,6);
+ assert.equal(final.classes[0].students.find(row=>row.id===newId).callNumber,6);
  assert.equal(final.classes[0].students.find(row=>row.id===newId).nameFr,'Mohamed Salem Android');
  assert.equal(final.marks.math.old.terms['1'].exam,'12');
  assert.equal(final.marks.math[newId].terms['1'].exam,'15');
@@ -237,6 +248,7 @@ try{
  assert.notEqual(results.find(row=>row.student.id==='zero').rank,null);
  assert.equal(results.find(row=>row.student.id==='blank').rank,null);
  await record('android-report-modes-zero-absence-and-blank');
+ if(printFailure)throw printFailure;
 }catch(error){
  await record('failed',{error:error.message});
  await capture('failure-screen').catch(()=>{});
