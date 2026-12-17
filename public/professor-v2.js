@@ -432,7 +432,7 @@ function updateSyncStatus(){
  tr('✓ جميع التغييرات محفوظة على الخادم','✓ Toutes les modifications sont enregistrées sur le serveur');
  const banner=q('#profSyncStatus');if(banner){
   const offline=navigator.onLine===false||window.__nataijiOfflineActive;
-  banner.dataset.state=syncError||rosterError||unavailable?'error':gradeJournal?.committing?'persisting':count||offline?'pending':'saved';
+  banner.dataset.state=gradeJournal?.committing?'persisting':syncError||rosterError||unavailable?'error':count||offline?'pending':'saved';
   q('[data-sync-text]',banner).textContent=banner.dataset.state==='error'?text:
    gradeJournal?.committing?tr('جارٍ حفظ الدرجات على الجهاز…','Enregistrement des notes sur cet appareil…'):
    count?tr('محفوظ محليًا · '+count+' للمزامنة','Enregistré ici · '+count+' à synchroniser'):
