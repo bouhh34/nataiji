@@ -5,10 +5,10 @@ import vm from 'node:vm';
 const auth=fs.readFileSync(new URL('../public/auth-access-v2.js',import.meta.url),'utf8');
 const source=auth.slice(auth.indexOf('let offlineRevalidationBusy='),auth.indexOf("window.addEventListener('beforeprint'"));
 function fixture(api){
- const events={},intervals=[],clears=[],activations=[],logins=[];
- const ctx=vm.createContext({api,within:p=>p,authRenderSeq:1,currentUser:{id:'a'},lastStatus:null,navigator:{onLine:true},document:{hidden:false,addEventListener:()=>{}},window:{__nataijiOfflineActive:true,NataijiOfflineResume:{clear:()=>clears.push(true),remember:()=>{}},addEventListener:(key,fn)=>events[key]=fn},setInterval:(fn,ms)=>intervals.push({fn,ms}),accountActivate:async user=>activations.push(user),renderAuth:async mode=>logins.push(mode)});
+ const events={},intervals=[],clears=[],activations=[],logins=[],dispatches=[];
+ const ctx=vm.createContext({Event,api,within:p=>p,authRenderSeq:1,currentUser:{id:'a'},lastStatus:null,navigator:{onLine:true},document:{hidden:false,addEventListener:()=>{}},window:{__nataijiOfflineActive:true,NataijiOfflineResume:{clear:()=>clears.push(true),remember:()=>{}},addEventListener:(key,fn)=>events[key]=fn,dispatchEvent:event=>dispatches.push(event.type)},setInterval:(fn,ms)=>intervals.push({fn,ms}),accountActivate:async user=>activations.push(user),renderAuth:async mode=>logins.push(mode)});
  vm.runInContext(source,ctx);
- return {ctx,events,intervals,clears,activations,logins,run:()=>vm.runInContext('revalidateOfflineSession()',ctx)};
+ return {ctx,events,intervals,clears,activations,logins,dispatches,run:()=>vm.runInContext('revalidateOfflineSession()',ctx)};
 }
 test('server recovers after first reconnect failure without another online event',async()=>{
  let calls=0;const f=fixture(async()=>{if(++calls===1)throw Error('server unavailable');return {user:{id:'a'}}});
@@ -25,7 +25,7 @@ test('a delayed response never switches a newly selected account',async()=>{
  assert.equal(f.activations.length,0);assert.equal(f.logins.length,0);assert.equal(f.ctx.currentUser.id,'b');
 });
 test('revoked session requests login but temporary failures preserve offline access',async()=>{
- const f=fixture(async()=>{throw Object.assign(Error('revoked'),{status:403})});await f.run();assert.equal(f.clears.length,1);assert.deepEqual(f.logins,['login']);
+ const f=fixture(async()=>{throw Object.assign(Error('revoked'),{status:403})});await f.run();assert.equal(f.clears.length,1);assert.deepEqual(f.logins,['login']);assert.deepEqual(f.dispatches,['nataiji-import-auth-required']);
 });
 test('disconnected and hidden devices do not poll the server',async()=>{
  let calls=0;const f=fixture(async()=>{calls++;return {user:{id:'a'}}});f.ctx.navigator.onLine=false;await f.run();assert.equal(calls,0);
