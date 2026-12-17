@@ -143,22 +143,45 @@ const form=async()=>{
 };
 const home=()=>shell('input','keyevent','KEYCODE_HOME');
 async function capture(name){await fs.writeFile(path.join(evidence,name+'.png'),adb('exec-out','screencap','-p'))}
-async function tapSystem(pattern,label){
- const node=await until(()=>{
-  shell('uiautomator','dump','/sdcard/window.xml');
-  const xml=shell('cat','/sdcard/window.xml');
-  return [...xml.matchAll(/<node\b[^>]*>/g)].map(m=>m[0]).find(item=>pattern.test(item)&&/enabled="true"/.test(item)&&/bounds="\[\d+,\d+\]\[\d+,\d+\]"/.test(item));
- },label,45000);
+function tapNode(node){
  const bounds=/bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/.exec(node).slice(1).map(Number);
  shell('input','tap',String(Math.floor((bounds[0]+bounds[2])/2)),String(Math.floor((bounds[1]+bounds[3])/2)));
+}
+async function tapSystem(pattern,label){
+ const node=await until(async()=>{
+  shell('uiautomator','dump','/sdcard/window.xml');
+  const xml=shell('cat','/sdcard/window.xml');
+  const nodes=[...xml.matchAll(/<node\b[^>]*>/g)].map(m=>m[0]).filter(item=>/enabled="true"/.test(item)&&/bounds="\[\d+,\d+\]\[\d+,\d+\]"/.test(item));
+  // This unrelated system launcher can hang on loaded emulator runners.
+  // Clear its dialog only; any Nataiji or Print Spooler failure remains visible.
+  if(/text="Pixel Launcher isn(?:'|&apos;)t responding"/.test(xml)){
+   const launcher=nodes.find(item=>/text="Close app"/.test(item));
+   if(launcher){
+    await capture('pixel-launcher-anr');
+    tapNode(launcher);
+    await record('dismissed-unrelated-pixel-launcher-anr');
+   }
+   return false;
+  }
+  return nodes.find(item=>pattern.test(item));
+ },label,60000);
+ tapNode(node);
+}
+async function openImportRoster(){
+ const nav=JSON.stringify('[data-prof-nav="students"]'),manage=JSON.stringify('[data-manage-class="a"]');
+ await until(()=>evaluate(`(()=> {
+  if(document.querySelector('#pv2ImportStudents'))return true;
+  const next=document.querySelector(${manage})||document.querySelector(${nav});
+  if(next?.getClientRects().length&&!next.disabled)next.click();
+  return false;
+ })()`,true),'open class a after the workspace has rendered',50000);
 }
 async function runImport(){
  activePort=3224;
  install('candidate');
  await openScreen();await form();await pageReady();
  await until(()=>evaluate('!!navigator.serviceWorker.controller'),'candidate Service Worker cache',60000);
- await click('[data-prof-nav="students"]');
- await click('[data-manage-class="a"]');
+ await openImportRoster();
  await click('#pv2ImportStudents');
  await fill('[data-text]',Array.from({length:25},(_,i)=>'محمد سالم '+(i+1)).join('\n'));
  await click('[data-review]');
@@ -181,7 +204,7 @@ async function runImport(){
  assert.equal(new Set(ids).size,29);
  await record('android-import-25-airplane-mode',{count:ids.length});
  cdp.close();cdp=null;shell('am','force-stop',pkg);
- await openScreen();await pageReady();await click('[data-prof-nav="students"]');await click('[data-manage-class="a"]');
+ await openScreen();await pageReady();await openImportRoster();
  await until(()=>evaluate("document.querySelectorAll('.prof-student-row').length===29"),'offline roster after force-stop');
  assert.deepEqual(await evaluate(`Array.from(document.querySelectorAll('[data-edit-student]'), el=>el.dataset.editStudent)`),ids);
  const serverBefore=(await api('/api/professor/profile')).json.profile.classes.find(cls=>cls.id==='a').students;
@@ -200,7 +223,7 @@ async function runImport(){
  await record('android-import-reauthentication-required');
  await form();await pageReady();
  cookie='';assert.equal((await api('/api/auth/login','POST',{identifier:email,password})).status,200);
- await click('[data-prof-nav="students"]');await click('[data-manage-class="a"]');await click('#pv2ImportStudents');
+ await openImportRoster();await click('#pv2ImportStudents');
  await until(()=>evaluate("document.querySelector('[data-receipt]')?.textContent.includes('تعذرت المزامنة')"),'import retry receipt',60000);
  blockWrites=false;
  await until(async()=>{
