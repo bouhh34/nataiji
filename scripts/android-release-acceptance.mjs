@@ -58,7 +58,7 @@ async function startApp(port,cwd){
 async function deviceClient(){
  const pid=await until(()=>shell('pidof',pkg).split(' ')[0],'Android process');
  adb('forward','tcp:9222','localabstract:webview_devtools_remote_'+pid);
- const target=await until(async()=> (await (await fetch('http://127.0.0.1:9222/json/list')).json()).find(page=>page.type==='page'&&page.url.startsWith(origin)),'embedded WebView');
+ const target=await until(async()=> (await (await fetch('http://127.0.0.1:9222/json/list')).json()).find(page=>page.type==='page'&&page.url.startsWith(origin)),'embedded WebView',20000);
  const ws=new WebSocket(target.webSocketDebuggerUrl);
  await new Promise((resolve,reject)=>{ws.addEventListener('open',resolve,{once:true});ws.addEventListener('error',reject,{once:true})});
  const pending=new Map();let id=0;
@@ -68,17 +68,26 @@ async function deviceClient(){
   pending.delete(message.id);clearTimeout(entry.timeout);
   if(message.error)entry.reject(Error(message.error.message));else entry.resolve(message.result);
  });
+ ws.addEventListener('close',()=>{
+  for(const entry of pending.values()){clearTimeout(entry.timeout);entry.reject(Error('WebView debugger disconnected'))}
+  pending.clear();
+ });
  return {close:()=>ws.close(),send:(method,params={})=>new Promise((resolve,reject)=>{
   const n=++id,timeout=setTimeout(()=>{pending.delete(n);reject(Error(method+' timed out'))},6000);
   pending.set(n,{resolve,reject,timeout});ws.send(JSON.stringify({id:n,method,params}));
  })};
 }
-async function evaluate(expression){
- const reply=await cdp.send('Runtime.evaluate',{expression,awaitPromise:true,returnByValue:true,userGesture:true});
+async function evaluate(expression,readOnly=false){
+ const send=()=>cdp.send('Runtime.evaluate',{expression,awaitPromise:true,returnByValue:true,userGesture:true});
+ let reply;
+ try{reply=await send()}catch(error){
+  if(!readOnly||!/(timed out|disconnected|closed|context|Target)/i.test(error.message))throw error;
+  cdp.close();cdp=await deviceClient();reply=await send();
+ }
  if(reply.exceptionDetails)throw Error(reply.exceptionDetails.exception?.description||reply.exceptionDetails.text);
  return reply.result.value;
 }
-async function pageReady(){await until(()=>evaluate("Boolean(document.querySelector('#profSyncStatus'))"),'professor screen',60000)}
+async function pageReady(){await until(()=>evaluate("Boolean(document.querySelector('#profSyncStatus'))",true),'professor screen',60000)}
 async function openScreen(){
  cdp?.close();cdp=null;
  const component=pkg+'/mr.nataiji.app.MainActivity';
@@ -219,8 +228,7 @@ try{
  const session=await cdp.send('Network.getCookies',{urls:[origin]});
  const token=session.cookies.find(entry=>entry.name==='nataiji_session').value;
  const journalKey='nataiji-grade-drafts-v1:'+account.id;
- const journal=()=>evaluate('JSON.parse(localStorage.getItem('+JSON.stringify(journalKey)+')||"{\\"rows\\":[]}")');
- const draftExam=(id)=>journal().then(j=>j.rows.find(r=>r.studentId===id)?.value?.exam);
+ const draftExam=id=>evaluate(`JSON.parse(localStorage.getItem(${JSON.stringify(journalKey)})||'{"rows":[]}').rows.find(row=>row.studentId===${JSON.stringify(id)})?.value?.exam`,true);
  await click('[data-prof-nav="grades"]');
  air(true);shell('svc','wifi','disable');adb('reverse','--remove','tcp:3222');
  await until(()=>evaluate('navigator.onLine===false'),'airplane mode detected in baseline WebView');
@@ -228,8 +236,17 @@ try{
  await until(async()=>await draftExam('old')==='12','old APK grade draft persisted');
  await evaluate(`(()=>{const key='nataiji-offline-session-v1',s=JSON.parse(localStorage.getItem(key));s.verifiedAt=Date.now()-30*864e5;localStorage.setItem(key,JSON.stringify(s));return true})()`);
  assert.equal((await api('/api/professor/profile')).json.profile.marks.math.old,undefined);
+ await record('baseline-offline-grade-staged');
+ home();
+ // The legacy WebView batches localStorage writes. Prove the legacy fixture
+ // survived a process restart before testing its migration across APKs.
+ await wait(7000);
+ cdp.close();cdp=null;shell('am','force-stop',pkg);
+ await openScreen();await pageReady();
+ assert.equal(await draftExam('old'),'12','legacy draft must survive process restart before upgrade');
+ assert.equal(await evaluate('window.__nataijiOfflineActive===true && navigator.onLine===false',true),true);
  await record('baseline-offline-grade-persisted');
- cdp.close();cdp=null;home();shell('am','force-stop',pkg);
+ home();cdp.close();cdp=null;shell('am','force-stop',pkg);
  install('candidate');
  assert.match(shell('dumpsys','package',pkg),/versionCode=102\b/);
  adb('reboot');
@@ -237,11 +254,14 @@ try{
  assert.equal(shell('settings','get','global','airplane_mode_on'),'1');
  shell('wm','dismiss-keyguard');
  await openScreen();await pageReady();
+ const restored=await evaluate(`({
+  offline:window.__nataijiOfflineActive===true&&!navigator.onLine,
+  days:Math.floor((Date.now()-JSON.parse(localStorage.getItem('nataiji-offline-session-v1')).verifiedAt)/864e5)
+ })`,true);
+ assert.deepEqual(restored,{offline:true,days:30});
+ assert.equal(await draftExam('old'),'12','candidate must retain the pre-upgrade draft');
  await click('[data-prof-nav="grades"]');
- await until(async()=>{
-  const offline=await evaluate('window.__nataijiOfflineActive===true && navigator.onLine===false');
-  return offline&&await draftExam('old')==='12';
- },'grade value 12 read after the upgraded offline WebView is ready',20000);
+ await until(()=>evaluate(`document.querySelector('[data-exam][data-sid="old"]')?.value==='12'`,true),'restored grade visible in the UI',45000);
  await record('apk-upgrade-and-android-reboot-preserved-day-30-draft');
 
  activePort=3224;blockWrites=true;
@@ -321,6 +341,8 @@ try{
  assert.equal(await draftExam(newId),'15');
  await form();await pageReady();
  await until(()=>evaluate("document.querySelector('#profSyncStatus')?.dataset.state==='saved'"),'queue fully verified',60000);
+ cookie='';
+ assert.equal((await api('/api/auth/login','POST',{identifier:email,password})).status,200);
  const final=(await api('/api/professor/profile')).json.profile;
  assert.equal(final.classes[0].students.length,6);
  assert.equal(final.classes[0].students.find(row=>row.id===newId).callNumber,6);

@@ -45,7 +45,6 @@ jobs:
           (cd "$RUNNER_TEMP/nataiji-baseline" && node scripts/prepare-student-import.mjs)
           npx cap add android
           npx cap sync android
-          node scripts/prepare-android-print.mjs
           mkdir -p qa-apks
           cp android/app/src/main/assets/capacitor.config.json "$RUNNER_TEMP/cap-original.json"
           cp android/app/build.gradle "$RUNNER_TEMP/gradle-original.txt"
@@ -53,6 +52,7 @@ jobs:
           cp android/app/src/main/res/values/strings.xml "$RUNNER_TEMP/strings-original.xml"
           mv android/app/src/main/assets/public "$RUNNER_TEMP/nataiji-current-public"
           cp -a "$RUNNER_TEMP/nataiji-baseline/public" android/app/src/main/assets/public
+          node "$RUNNER_TEMP/nataiji-baseline/scripts/prepare-android-print.mjs"
           node scripts/prepare-android-acceptance.mjs 101
           (cd android && ./gradlew assembleDebug --no-daemon)
           cp android/app/build/outputs/apk/debug/app-debug.apk qa-apks/Nataiji-QA-baseline.apk

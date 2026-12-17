@@ -32,6 +32,10 @@ test('build step installs fallback after Capacitor sync and keeps native printin
  assert.match(prepare,/ACCESS_NETWORK_STATE/);
  assert.match(prepare,/android\/app\/src\/main\/assets\/public\/index\.html/);
  assert.match(prepare,/NataijiPrintPlugin\.java/);
+ assert.match(prepare,/capacitor_bridge_layout_main\.xml/);
+ assert.doesNotMatch(prepare,/\.loadUrl\(/);
+ const webview=read('native/android/NataijiWebView.java');
+ assert.match(webview,/post\(\(\) -> super\.loadUrl\(url\)\)/);
 });
 test('the bundled public shell contains all scripts needed for school and professor offline resume',()=>{
  const html=read('public/index.html');

@@ -16,7 +16,7 @@ update('build.gradle',/versionName "[^"]+"/,'versionName "acceptance-'+revision+
 update('src/main/res/values/strings.xml',/<string name="app_name">[^<]+<\/string>/,'<string name="app_name">Nataiji QA</string>');
 update('src/main/res/values/strings.xml',/<string name="title_activity_main">[^<]+<\/string>/,'<string name="title_activity_main">Nataiji QA</string>');
 update('src/main/AndroidManifest.xml',/<application\s/,'<application android:usesCleartextTraffic="true" ');
-update(java+'MainActivity.java',/https:\/\/nataiji\.onrender\.com\//,'http://127.0.0.1:3222/');
+if(revision==='101')update(java+'MainActivity.java',/https:\/\/nataiji\.onrender\.com\//,'http://127.0.0.1:3222/');
 update(java+'MainActivity.java',/super\.onCreate\(savedInstanceState\);/,'super.onCreate(savedInstanceState);\n        android.webkit.WebView.setWebContentsDebuggingEnabled(true);');
 update(java+'NataijiOfflineWebViewClient.java',/HOST = "nataiji\.onrender\.com"/,'HOST = "127.0.0.1"');
 update(java+'NataijiOfflineWebViewClient.java',/!"https"\.equalsIgnoreCase\(uri\.getScheme\(\)\)/,'!"http".equalsIgnoreCase(uri.getScheme()) || uri.getPort() != 3222');
