@@ -93,7 +93,12 @@ function profRegion(){return fr()?(profile.regionFr||PROF_PLACE_FR[profile.regio
 function profInspection(){return fr()?(profile.inspectionFr||profTranslit(profile.inspection)):profile.inspection}
 function profNamePair(v){const raw=String(v||'').trim(),hasArabic=/[\u0600-\u06ff]/u.test(raw);return{ar:hasArabic?raw:'',fr:hasArabic?profNameFr(raw):raw}}
 function profStudentName(student){const ar=String(student?.name||'').trim(),manual=String(student?.nameFr||'').trim();return fr()?(manual||profNameFr(ar)):(ar||profNameAr(manual))}
-function profStudentNamePair(student){const rawAr=String(student?.name||'').trim(),manual=String(student?.nameFr||'').trim(),ar=rawAr||profNameAr(manual);return{ar,fr:manual||profNameFr(ar)}}
+function profStudentNamePair(student){
+ const rawAr=String(student?.name||'').trim(),manual=String(student?.nameFr||'').trim();
+ if(student?.sourceName)return {ar:rawAr,fr:manual};
+ const ar=rawAr||profNameAr(manual);
+ return {ar,fr:manual||profNameFr(ar)};
+}
 function profClassPair(v){const raw=String(v||'').trim();return{ar:raw,fr:profClassFr(raw)}}
 function profSchoolPair(){const ar=String(profile.schoolName||'').trim(),frName=String(profile.schoolNameFr||'').trim()||profSchoolFrAuto(ar);return{ar,fr:frName}}
 function profRegionPair(){const ar=String(profile.region||'').trim(),frName=String(profile.regionFr||'').trim()||PROF_PLACE_FR[ar]||profTranslit(ar);return{ar,fr:frName}}

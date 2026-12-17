@@ -16,6 +16,60 @@ const roster=async id=>(await api('/api/professor/profile')).profile.classes.fin
 const page=await context.newPage();
 const importModal=page.locator('.nataiji-student-import-modal');
 const layouts=[[320,568],[360,640],[390,844],[412,915]];
+function rosterPdf(){
+ const content='BT /F1 16 Tf 40 720 Td (Synthetic roster) Tj ET';
+ const objects=[
+  '<< /Type /Catalog /Pages 2 0 R >>',
+  '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+  '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>',
+  '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+  `<< /Length ${content.length} >>\nstream\n${content}\nendstream`
+ ];
+ let pdf='%PDF-1.4\n';
+ const offsets=objects.map((object,i)=>{const offset=pdf.length;pdf+=`${i+1} 0 obj\n${object}\nendobj\n`;return offset});
+ const xref=pdf.length;
+ pdf+=`xref\n0 6\n0000000000 65535 f \n${offsets.map(offset=>String(offset).padStart(10,'0')+' 00000 n \n').join('')}trailer\n<< /Root 1 0 R /Size 6 >>\nstartxref\n${xref}\n%%EOF\n`;
+ return Buffer.from(pdf);
+}
+async function schoolCsv(){
+ const school=await browser.newContext({viewport:{width:360,height:640},locale:'ar'});
+ const call=async(path,method='GET',data)=>{
+  const response=await school.request.fetch(origin+path,{method,data});
+  assert.ok(response.ok(),method+' '+path+': '+response.status());
+  return response.json();
+ };
+ const tab=await school.newPage(),classId='primary',term='الفصل الأول';
+ await call('/api/auth/register','POST',{name:'CSV QA',email:`csv-${crypto.randomUUID()}@example.com`,password:'Import-QA-90210',school:'CSV QA'});
+ await call('/api/account/profile-type','POST',{type:'teacher'});
+ await call('/api/structure','PUT',{structure:{classes:[{id:classId,name:'1AF CSV',code:'1AF'}],terms:[term],activeClassId:classId,term}});
+ const key='auto-'+crypto.randomUUID();
+ await call('/api/pupils','POST',{classId,clientKey:key,pupil:['OLD','اسم سابق','','','Original',1,'',key],compact:true});
+ await call('/api/subjects','PUT',{classId,subjects:[['الرياضيات',1,'','Mathématiques','math']]});
+ await call('/api/marks','PUT',{classId,term,marks:[['14']]});
+ await tab.goto(origin,{waitUntil:'domcontentloaded'});
+ await tab.waitForFunction(()=>typeof state!=='undefined'&&state.activeClassId==='primary'&&state.pupils.length===1);
+ await tab.waitForFunction(()=>!!navigator.serviceWorker.controller);
+ await school.setOffline(true);
+ await tab.evaluate(()=>window.dispatchEvent(new Event('offline')));
+ await tab.locator('#importFile').setInputFiles({name:'roster.csv',mimeType:'text/csv',buffer:Buffer.from(`NNS;Nom;Sexe;Date
+A-1;محمد سالم;M;2016-01-01
+A-2;محمد سالم;M;2016-02-02`)});
+ const modal=tab.locator('.nataiji-student-import-modal');
+ await modal.locator('[data-save]').click();
+ await tab.waitForFunction(()=>document.querySelector('[data-receipt]')?.textContent.includes('بانتظار المزامنة'));
+ await modal.locator('[data-done]').click();
+ assert.deepEqual(await tab.evaluate(()=>({ids:state.pupils.map(row=>row[0]),mark:state.marks[0][0]})),{ids:['OLD','A-1','A-2'],mark:'14'});
+ await school.setOffline(false);await tab.evaluate(()=>window.dispatchEvent(new Event('online')));
+ await tab.waitForFunction(async()=>{
+  try{return (await (await fetch('/api/state?classId=primary')).json()).state.pupils.length===3}catch{return false}
+ });
+ const {state}=await call('/api/state?classId=primary');
+ assert.deepEqual(state.pupils.map(row=>row[0]),['OLD','A-1','A-2']);
+ assert.equal(state.marks[0][0],'14');
+ console.log('PASS school CSV: local append, stable IDs after sync and grade unchanged');
+ await school.close();
+}
+
 try{
  await api('/api/auth/register','POST',{name:'Import QA',email:`import-${crypto.randomUUID()}@example.com`,password:'Import-QA-90210'});
  await api('/api/account/profile-type','POST',{type:'professor'});
@@ -33,10 +87,20 @@ try{
   const intercept=async route=>{
    putCount++;
    if(putCount===1){failures++;await route.fulfill({status:503,json:{error:'synthetic_connection_failure'}});return}
-   postedIds=route.request().postDataJSON().changes.map(change=>change.student.id);
-   // Keep the reply delayed to exercise retry without slowing down the UI.
-   await new Promise(resolve=>setTimeout(resolve,1000));
-   await route.continue();
+   const req=route.request(),payload=req.postDataJSON();
+   assert.ok(payload.changes.length<=50);
+   postedIds.push(...payload.changes.map(change=>change.student.id));
+   const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+   if(size===500){
+    await wait(800+Buffer.byteLength(req.postData())/8192*1000);
+    const response=await route.fetch();
+    const body=await response.body();
+    await wait(body.length/16384*1000);
+    await route.fulfill({response,body});
+   }else{
+    await wait(250);
+    await route.continue();
+   }
   };
   const status='**/api/student-document/status',recognize='**/api/student-document/recognize';
   await page.route(status,route=>route.fulfill({json:{available:true,provider:'Gemini'}}));
@@ -48,7 +112,8 @@ try{
   await page.locator('[data-prof-nav="students"]').click();
   await page.locator('[data-manage-class="'+id+'"]').click();
   await page.locator('#pv2ImportStudents').click();
-  await importModal.locator('[data-file]').setInputFiles({name:'class.jpg',mimeType:'image/png',buffer:image});
+  const doc=id==='shared'?{name:'class.pdf',mimeType:'application/pdf',buffer:rosterPdf()}:{name:'class.png',mimeType:'image/png',buffer:image};
+  await importModal.locator(id==='individual'?'[data-camera]':'[data-file]').setInputFiles(doc);
   await importModal.locator('[data-read-smart]').click();
   await importModal.locator('[data-row]').first().waitFor();
   assert.equal(await importModal.locator('[data-row]').count(),size);
@@ -62,6 +127,7 @@ try{
    });
    assert.ok(geometry.before>0&&geometry.after<=geometry.innerHeight&&Math.abs(geometry.before-geometry.after)<1,`Footer at ${width}×${height}`);
   }
+  await page.waitForFunction(()=>!!navigator.serviceWorker.controller);
   await context.setOffline(true);
   await page.evaluate(()=>window.dispatchEvent(new Event('offline')));
   await importModal.locator('[data-save]').evaluate(button=>{button.click();button.click()});
@@ -78,7 +144,7 @@ try{
   await context.setOffline(false);
   await page.evaluate(()=>window.dispatchEvent(new Event('online')));
   await page.waitForFunction(()=>document.querySelector('[data-receipt]')?.textContent.includes('تعذرت المزامنة'));
-  await page.waitForFunction(n=>document.querySelector('[data-receipt]')?.textContent.includes(`${n} من ${n}`),size,{timeout:40000});
+  await page.waitForFunction(n=>document.querySelector('[data-receipt]')?.textContent.includes(`${n} من ${n}`),size,{timeout:120000});
   const server=await roster(id);
   assert.deepEqual(server.map(row=>row.id).sort(),localIds);
   assert.equal(postedIds.length,size);
@@ -90,4 +156,5 @@ try{
   await page.unroute('**'+path,intercept);
   await page.unroute(status);await page.unroute(recognize);
  }
+ await schoolCsv();
 }finally{await browser.close()}

@@ -100,13 +100,16 @@ for(const count of [25,50,100,500])test(`durably save and reopen ${count} select
  x.close();
  const y=await harness({idb});
  await y.w.NataijiImportStore.restore('outbox:');
- const [operation,...more]=y.w.NataijiImportStore.operations('outbox:');
- assert.equal(more.length,0);
- assert.equal(new Set(operation.ids).size,count);
- assert.equal(operation.changes.length,count);
- await y.w.NataijiImportStore.acknowledge(operation,'failed');
+ const parts=y.w.NataijiImportStore.operations('outbox:');
+ assert.equal(parts.length,Math.ceil(count/50));
+ assert.equal(new Set(parts.flatMap(operation=>operation.ids)).size,count);
+ assert.equal(parts.flatMap(operation=>operation.changes).length,count);
+ await y.w.NataijiImportStore.acknowledge(parts[0],'failed');
  await until(()=>y.q('[data-receipt]').textContent.includes('تعذرت المزامنة'));
- await y.w.NataijiImportStore.acknowledge(operation,'synced');
+ for(const part of parts){
+  await y.w.NataijiImportStore.acknowledge(part,'synced');
+  await y.w.NataijiImportStore.acknowledge(part,'synced'); // a second tab can also receive the response
+ }
  await until(()=>y.q('[data-receipt]').textContent.includes(`${count} من ${count}`));
  assert.equal(y.w.NataijiImportStore.operations('outbox:').length,0);
  y.close();

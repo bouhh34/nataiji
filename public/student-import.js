@@ -126,8 +126,9 @@ window.nataijiStudentImport={parse,parseCsv,open({scope,nextCall,onSave,initialR
  }
  function renderReceipt(){
   const out=q('[data-receipt]');
+  const verified=receipt?.verified||0;
   out.textContent=receipt?{
-   pending:t(`تم حفظ ${receipt.count} تلميذًا على الجهاز. ${receipt.count} تلميذًا بانتظار المزامنة.`,`${receipt.count} élève(s) enregistré(s) sur cet appareil. ${receipt.count} en attente de synchronisation.`),
+   pending:t(`تم حفظ ${receipt.count} تلميذًا على الجهاز. ${receipt.count-verified} تلميذًا بانتظار المزامنة.`,`${receipt.count} élève(s) enregistré(s) sur cet appareil. ${receipt.count-verified} en attente de synchronisation.`),
    failed:t('تعذرت المزامنة، بياناتك محفوظة محليًا.','Échec de la synchronisation. Vos données sont enregistrées sur cet appareil.'),
    synced:t(`تمت مزامنة ${receipt.count} من ${receipt.count} تلميذًا بنجاح.`,`${receipt.count} élève(s) sur ${receipt.count} synchronisé(s).`)
   }[receipt.state]||'':'';
@@ -253,8 +254,11 @@ window.nataijiStudentImport={parse,parseCsv,open({scope,nextCall,onSave,initialR
   updateSelection();
  }
  function showReview(rows){
-  model.rows=rows;setStep(2);renderRows();void persist();
-  setStatus(t(`تم استخراج ${rows.length} تلميذًا.`,`${rows.length} élève(s) extrait(s).`));
+  model.rows=rows;setStep(2);renderRows();setStatus('');
+  void persist().then(()=>{
+   if(!closed&&model.rows===rows&&model.step===2)setStatus(t(`تم استخراج ${rows.length} تلميذًا.`,`${rows.length} élève(s) extrait(s).`));
+  }).catch(()=>{});
+
  }
  review.onclick=()=>{
   const names=parse(text.value);

@@ -37,44 +37,68 @@ async function restore(prefix){
  for(const row of rows)if(!pending.has(row.key))pending.set(row.key,row);
 }
 function operations(prefix){return [...pending.values()].filter(row=>row.key.startsWith(prefix))}
+// Keep the import atomic on device, with independently retryable server writes.
+const batchSize=50;
+function split(scope,operation){
+ const {key,count,ids,contacts,changes,pupils,payload}=operation;
+ const parts=[];
+ for(let i=0;i<count;i+=batchSize){
+  const end=i+batchSize,partIds=ids.slice(i,end);
+  const part={...operation,key:count>batchSize?key+':'+String(parts.length).padStart(2,'0'):key,
+   batchKey:key,count:partIds.length,ids:partIds,scope};
+  if(changes){
+   const selected=new Set(partIds);
+   part.changes=changes.slice(i,end);
+   part.contacts=contacts?.filter(contact=>selected.has(contact.studentKey))||[];
+  }else{
+   part.pupils=pupils.slice(i,end);
+   part.payload={...payload,students:payload.students.slice(i,end)};
+  }
+  parts.push(part);
+ }
+ return parts;
+}
 async function commit(scope,operation,remainder){
  const {key,count,ids}=operation;
  const keys=(operation.changes||operation.pupils).map(row=>row.student?.id??row[7]);
- const unique=new Set(ids),actual=new Set(keys);
- if(!count||unique.size!==count||actual.size!==count||keys.length!==count||keys.some(id=>!id||!unique.has(id)))throw Error('invalid_local_import');
- // Atomic receipt + outbox + remaining draft. An interrupted save leaves either
- // the editable draft or the complete queued operation.
- let retained,receipt;
+ if(!count||new Set(ids).size!==count||keys.length!==count||keys.some((id,i)=>!id||id!==ids[i]))throw Error('invalid_local_import');
+ const parts=split(scope,operation);
+ // An interrupted save leaves either the editable draft or every outbox part.
+ let inserted=false,receipt;
  try{
   await transaction('readwrite',store=>{
    const request=store.get(receiptKey(scope));
    request.onsuccess=()=>{
-    if(request.result?.key===key){
-     receipt=request.result;
-     const existing=store.get(operationKey(key));
-     existing.onsuccess=()=>{retained=existing.result};
-     return;
-    }
-    retained={...operation,scope};
-    receipt={key,count,state:'pending'};
-    store.put(retained,operationKey(key));
+    if(request.result?.key===key){receipt=request.result;return}
+    inserted=true;
+    receipt={key,count,verified:0,state:'pending'};
+    for(const part of parts)store.put(part,operationKey(part.key));
     store.put(receipt,receiptKey(scope));
     store.put(remainder,draftKey(scope));
    };
   });
  }catch(error){throw Object.assign(new Error('import_storage_failed',{cause:error}),{code:'import_storage_failed'})}
- if(retained)pending.set(key,retained);
+ if(inserted)for(const part of parts)pending.set(part.key,part);
+ else if(receipt.state!=='synced')await restore(key);
  notify(scope);
  return receipt;
 }
 async function acknowledge(operation,state){
  if(!operation.scope)return;
- const {key,scope,count}=operation;
+ const {key,scope,count,batchKey=key}=operation;
  await transaction('readwrite',store=>{
-  const request=store.get(receiptKey(scope));
-  request.onsuccess=()=>{
-   if(request.result?.key===key&&request.result.state!=='synced')store.put({key,count,state},receiptKey(scope));
+  const part=store.get(operationKey(key));
+  part.onsuccess=()=>{
+   if(!part.result)return;
    if(state==='synced')store.delete(operationKey(key));
+   const request=store.get(receiptKey(scope));
+   request.onsuccess=()=>{
+    const receipt=request.result;
+    if(receipt?.key!==batchKey||receipt.state==='synced')return;
+    const verified=(receipt.verified||0)+(state==='synced'?count:0);
+    const next=verified===receipt.count?'synced':state==='failed'?'failed':'pending';
+    store.put({...receipt,verified,state:next},receiptKey(scope));
+   };
   };
  });
  if(state==='synced')pending.delete(key);
