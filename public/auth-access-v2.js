@@ -482,11 +482,13 @@ async function revalidateOfflineSession(){
  }}finally{offlineRevalidationBusy=false}
 }
 window.addEventListener('online',()=>{void revalidateOfflineSession()});
-window.addEventListener('nataiji-import-session-expired',()=>{
+function recheckExpiredSession(){
  if(!currentUser?.id)return;
  window.__nataijiOfflineActive=true;
  void revalidateOfflineSession();
-});
+}
+window.nataijiRecheckExpiredSession=recheckExpiredSession;
+window.addEventListener('nataiji-import-session-expired',recheckExpiredSession);
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&window.__nataijiOfflineActive)void revalidateOfflineSession()});
 // The network can return before the server does; retry without requiring another online event.
 setInterval(()=>{if(!document.hidden&&window.__nataijiOfflineActive)void revalidateOfflineSession()},30000);

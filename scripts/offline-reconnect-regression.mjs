@@ -31,3 +31,12 @@ test('disconnected and hidden devices do not poll the server',async()=>{
  let calls=0;const f=fixture(async()=>{calls++;return {user:{id:'a'}}});f.ctx.navigator.onLine=false;await f.run();assert.equal(calls,0);
  f.ctx.navigator.onLine=true;f.ctx.document.hidden=true;f.intervals[0].fn();await new Promise(setImmediate);assert.equal(calls,0);
 });
+
+test('a grade write rejected after connectivity returns requests reauthentication',async()=>{
+ const f=fixture(async()=>({user:null}));
+ f.ctx.window.__nataijiOfflineActive=false;
+ f.ctx.window.nataijiRecheckExpiredSession();
+ await new Promise(setImmediate);
+ assert.deepEqual(f.logins,['login']);
+ assert.equal(f.clears.length,1);
+});

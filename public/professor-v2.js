@@ -344,7 +344,7 @@ async function syncRoster(){
    if(current()){
     rosterError={error,operation:processing};
     if(processing?.scope)await window.NataijiImportStore.acknowledge(processing,'failed').catch(()=>{});
-    if(error.status===401&&processing?.scope&&current())window.dispatchEvent(new Event('nataiji-import-session-expired'));
+    if(error.status===401&&current())window.nataijiRecheckExpiredSession?.();
     if(!error.status||error.status>=500||error.status===429)retryRoster();
    }
    return false;
@@ -494,6 +494,9 @@ async function flushGradeAutosave(){
    syncRetry=0;gradeSavedRevision=gradeEditRevision;return true
   }catch(error){
    syncError=error;
+   if(error.status===401&&professorUser?.id===userId&&currentUser?.id===userId&&gradeJournal===journal){
+    window.nataijiRecheckExpiredSession?.();
+   }
    if(!error.status||error.status>=500||error.status===429){
     const delay=Math.min(60000,5000*2**Math.min(syncRetry++,4));
     gradeSaveTimer=setTimeout(()=>{gradeSaveTimer=null;if(document.visibilityState!=='hidden')void flushGradeAutosave()},delay)

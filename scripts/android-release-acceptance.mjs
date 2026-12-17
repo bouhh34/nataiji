@@ -114,6 +114,22 @@ async function fill(selector,value){
  const sel=JSON.stringify(selector),input=JSON.stringify(value);
  await until(()=>evaluate(`(()=>{const el=document.querySelector(${sel});if(!el)return false;el.value=${input};el.dispatchEvent(new Event('input',{bubbles:true}));return true})()`),'fill '+selector);
 }
+function readDraftExam(accountId,id){
+ const key='nataiji-grade-drafts-v1:'+accountId;
+ return evaluate(`JSON.parse(localStorage.getItem(${JSON.stringify(key)})||'{"rows":[]}').rows.find(row=>row.studentId===${JSON.stringify(id)})?.value?.exam`,true);
+}
+async function verifyDurableGrade(accountId,id,grade){
+ const selector='[data-exam][data-sid="'+id+'"]';
+ await click('[data-prof-nav="grades"]');
+ await fill(selector,grade);
+ await until(async()=>await readDraftExam(accountId,id)===grade&&await evaluate("document.querySelector('#profSyncStatus')?.dataset.state==='pending'",true),'candidate grade durably committed');
+ cdp.close();cdp=null;shell('am','force-stop',pkg);
+ await openScreen();await pageReady();
+ assert.equal(await readDraftExam(accountId,id),grade,'grade must survive immediate force-stop after the local receipt');
+ await click('[data-prof-nav="grades"]');
+ await until(()=>evaluate(`document.querySelector(${JSON.stringify(selector)})?.value===${JSON.stringify(grade)}`,true),'restored grade visible in the UI');
+ await record('candidate-offline-grade-survived-immediate-force-stop',{grade});
+}
 let cookie='';
 async function api(p,method='GET',data){
  const r=await fetch('http://127.0.0.1:'+activePort+p,{method,headers:{cookie,'content-type':'application/json'},body:data===undefined?undefined:JSON.stringify(data)});
@@ -250,7 +266,8 @@ try{
   await until(()=>evaluate('!!navigator.serviceWorker.controller',true),'candidate worker control',60000);
   air(true);shell('svc','wifi','disable');adb('reverse','--remove','tcp:3222');
   await until(()=>evaluate('navigator.onLine===false',true),'airplane mode before first print');
-  await verifyOfflinePrint('initial candidate roster');
+  await verifyDurableGrade(account.id,'old','15');
+  await verifyOfflinePrint('candidate after offline grade restart');
  }else{
  install('baseline');
  await openScreen();
@@ -258,8 +275,7 @@ try{
  await until(()=>evaluate('!!navigator.serviceWorker.controller'),'baseline Service Worker cache',60000);
  const session=await cdp.send('Network.getCookies',{urls:[origin]});
  const token=session.cookies.find(entry=>entry.name==='nataiji_session').value;
- const journalKey='nataiji-grade-drafts-v1:'+account.id;
- const draftExam=id=>evaluate(`JSON.parse(localStorage.getItem(${JSON.stringify(journalKey)})||'{"rows":[]}').rows.find(row=>row.studentId===${JSON.stringify(id)})?.value?.exam`,true);
+ const draftExam=id=>readDraftExam(account.id,id);
  await click('[data-prof-nav="grades"]');
  air(true);shell('svc','wifi','disable');adb('reverse','--remove','tcp:3222');
  await until(()=>evaluate('navigator.onLine===false'),'airplane mode detected in baseline WebView');
@@ -300,13 +316,13 @@ try{
  air(false);shell('svc','wifi','enable');
  await until(()=>evaluate('navigator.onLine===true'),'restored Android network',45000);
  await evaluate('navigator.serviceWorker.getRegistration().then(r=>r.update()).then(()=>true)');
- await until(()=>evaluate("caches.keys().then(keys=>keys.includes('nataiji-shell-v230'))"),'candidate Service Worker precache',80000);
+ await until(()=>evaluate("caches.keys().then(keys=>keys.includes('nataiji-shell-v231'))"),'candidate Service Worker precache',80000);
  // Precache creation can precede activation. Use the same update control as users.
  await click('#nataijiUpdateNotice button.primary',true);
  await wait(500);
  cdp.close();
  cdp=await deviceClient();
- await until(()=>evaluate("Array.from(document.scripts).some(s=>s.src.includes('professor-v2.js?v=107'))"),'updated WebView app shell',60000);
+ await until(()=>evaluate("Array.from(document.scripts).some(s=>s.src.includes('professor-v2.js?v=108'))"),'updated WebView app shell',60000);
  assert.equal(await draftExam('old'),'12');
  const resumed=await until(()=>evaluate(`(() => {
   if(document.querySelector('#profSyncStatus')?.getClientRects().length)return 'professor';
@@ -334,12 +350,7 @@ try{
  await click('[data-edit-student="'+newId+'"]');
  await fill('#pv2StudentNameFr','Mohamed Salem Android');
  await click('#pv2StudentSave');
- await click('[data-prof-nav="grades"]');
- await fill('[data-exam][data-sid="'+newId+'"]','15');
- await until(async()=>await draftExam(newId)==='15'&&await evaluate("document.querySelector('#profSyncStatus')?.dataset.state==='pending'",true),'candidate grade durably committed');
- cdp.close();cdp=null;shell('am','force-stop',pkg);
- await openScreen();await pageReady();
- assert.equal(await draftExam(newId),'15','new Android grade must survive immediate force-stop after the local receipt');
+ await verifyDurableGrade(account.id,newId,'15');
  await record('candidate-offline-edit-and-grade',{newId});
  let printFailure;
  try{await verifyOfflinePrint('candidate roster')}catch(error){
