@@ -172,30 +172,34 @@ window.nataijiStudentImport={parse,parseCsv,open({scope,nextCall,onSave,initialR
   ['عبد القادر','Abdel Kader','Abdelkader'],['عبد الودود','Abdel Wedoud','Abdelwedoud'],['عبد الفتاح','Abdel Fattah','Abdelfettah'],['عبد العزيز','Abdel Aziz','Abdelaziz'],
   ['محمدن','Mohameden'],['أحمدو','Ahmedou'],['بابه','Baba'],['الشيخ','Cheikh','Echeikh'],
   ['الشيخاني','Cheikhani'],['سيدي','Sidi'],['سالم','Salem'],['علي','Ali'],['الحسن','El Hassen','Hassen'],
-  ['الحسين','El Houssein','Houssein'],['المختار','El Mokhtar','Mokhtar'],['المصطفى','El Moustapha','Moustapha'],
+  ['الحسين','El Houssein','Houssein'],['المختار','El Mokhtar','Mokhtar','El Moctar','Moctar','Moktar'],['المصطفى','El Moustapha','Moustapha'],
   ['الطالب','Taleb'],['يحيى','Yahya','Yahia'],['إبراهيم','Ibrahim'],['يسلم','Yeslem','Yesslem'],
-  ['بوه','Bouh'],['اطول عمرو','Etoul Oumrou'],['الولي','El Wely','El Weli'],
+  ['بوه','Bouh'],['الغزواني','El Ghazouani','Ghazouani'],['اجاي','Djay','Jayi'],['اطول عمرو','Etoul Oumrou'],['الولي','El Wely','El Weli'],
   ['فاطمة','Fatimetou','Fatima'],['خديجة','Khadijetou','Khadija'],['عائشة','Aïcha','Aicha'],
   ['مريم','Mariem','Mariam','Meriem'],['آمنة','Amnetou'],['أمينة','Amina'],['زينب','Zeinebou','Zeinab'],
   ['معلومة','Maâlouma','Malouma'],['منت','Mint'],['بنت','Mint'],['ولد','Ould']
  ];
- const nameKey=name=>matchKey(name).replace(/[أإآ]/g,'ا').replace(/\s+/g,' ');
- const dictionary=Object.create(null);
+ const nameKey=name=>matchKey(name).replace(/[أإآٱ]/g,'ا').replace(/\s+/g,' ');
+ const arToLatin=new Map(),latinToAr=new Map();
  for(const [ar,...latin] of entries){
-  dictionary[nameKey(ar)]=latin[0];
-  for(const variant of latin)dictionary[nameKey(variant)]??=ar;
+  arToLatin.set(nameKey(ar),latin[0]);
+  for(const variant of latin)if(!latinToAr.has(nameKey(variant)))latinToAr.set(nameKey(variant),ar);
  }
  function propose(value){
   const raw=String(value||'').trim(),arabic=/\p{Script=Arabic}/u.test(raw);
-  const parts=raw.split(/\s+/);const pieces=[];
+  const fallback={ar:arabic?raw:'',fr:arabic?'':raw,suggested:true};
+  if(arabic&&/\p{Script=Latin}/u.test(raw))return fallback;
+  const dictionary=arabic?arToLatin:latinToAr;
+  // Search with punctuation removed, while retaining the original input verbatim.
+  const parts=raw.replace(/[,،\p{Pd}]/gu,' ').trim().split(/\s+/);const pieces=[];
   for(let i=0;i<parts.length;){
    let match='',length=0;
    for(let n=Math.min(3,parts.length-i);n>=1;n--){
     const name=parts.slice(i,i+n).join(' '),key=nameKey(name);
-    const candidate=dictionary[key]||dictionary[key.replace(/^عبد(?!\s)(.+)$/u,'عبد $1')];
+    const candidate=dictionary.get(key)||dictionary.get(key.replace(/^عبد(?!\s)(.+)$/u,'عبد $1'));
     if(candidate){match=candidate;length=n;break}
    }
-   if(!match)return {ar:arabic?raw:'',fr:arabic?'':raw,suggested:true};
+   if(!match)return fallback;
    pieces.push(match);i+=length;
   }
   return {ar:arabic?raw:pieces.join(' '),fr:arabic?pieces.join(' '):raw,suggested:true};

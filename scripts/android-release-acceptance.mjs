@@ -19,7 +19,8 @@ const apk=name=>path.join(root,'qa-apks','Nataiji-QA-'+name+'.apk');
 const db=new pg.Pool({connectionString:process.env.DATABASE_URL});
 const email='android-'+crypto.randomUUID()+'@example.com',password='Android-Acceptance-9021';
 let server, activePort=3223, blockWrites=false, mutations=0, attempts=0;
-const importOnly=process.env.NATAIJI_ANDROID_SCENARIO==='import';
+const scenario=process.env.NATAIJI_ANDROID_SCENARIO;
+const importOnly=scenario==='import', printOnly=scenario==='print';
 const children=[];
 const proxy=http.createServer((incoming,outgoing)=>{
  if(/\/(?:grades|roster)(?:\?|$)/.test(incoming.url)&&incoming.method==='PUT'){
@@ -194,6 +195,27 @@ async function runImport(){
  await record('android-import-verified-after-retry',{count:25});
 }
 
+async function verifyOfflinePrint(fixture){
+ assert.equal(await evaluate('navigator.onLine',true),false);
+ const before=attempts;
+ await click('[data-prof-nav="reports"]');
+ await click('[data-report-section="individual"]');
+ await click('#pv2PrintClass');
+ await tapSystem(/resource-id="[^"]*:id\/print_button"/,'Android PrintManager Save as PDF');
+ await tapSystem(/resource-id="[^"]*:id\/action_menu_save"|text="SAVE"|text="Save"/,'Android document Save button');
+ const pdfPath=await until(()=>shell('find','/sdcard/Download','/sdcard/Documents','-name','*.pdf','2>/dev/null').split('\n').find(Boolean),'saved Android PDF');
+ const file=path.join(evidence,'android-offline-first-print.pdf');
+ adb('pull',pdfPath,file);
+ const imageList=execFileSync('pdfimages',['-list',file],{encoding:'utf8'});
+ assert.match(imageList,/\b168\s+168\b/);
+ const reportText=execFileSync('pdftotext',[file,'-'],{encoding:'utf8'});
+ assert.match(reportText,/R[ée]publique Islamique de Mauritanie/i);
+ assert.match(reportText,/Mohamed Salem/i);
+ assert.equal(attempts,before);
+ await fs.writeFile(path.join(evidence,'pdf-images.txt'),imageList);
+ await record('native-offline-pdf-first-attempt-with-seal',{fixture});
+}
+
 try{
  assert.match(shell('getprop','ro.kernel.qemu'),/^1$/);
  await record('android-device',{release:shell('getprop','ro.build.version.release'),webview:shell('dumpsys','webviewupdate').split('\n').find(line=>line.includes('Current WebView package'))?.trim()});
@@ -201,7 +223,7 @@ try{
  await startApp(3224,root);
  server=await new Promise(resolve=>{const s=proxy.listen(3222,'127.0.0.1',()=>resolve(s))});
  adb('reverse','tcp:3222','tcp:3222');
- if(importOnly)activePort=3224;
+ if(importOnly||printOnly)activePort=3224;
  assert.equal((await api('/api/auth/register','POST',{name:'Android QA',email,password})).status,201);
  const account=(await api('/api/account/profile-type','POST',{type:'professor'})).json.user;
  const classes=[
@@ -220,7 +242,14 @@ try{
  assert.equal((await api('/api/professor/assignments/math/grades','PUT',{term:1,rows:[{studentId:'absent',test:'ABSENT',exam:'ABSENT'},{studentId:'zero',test:'0',exam:'0'}]})).status,200);
 
  if(importOnly)await runImport();
- else{
+ else if(printOnly){
+  install('candidate');
+  await openScreen();await form();await pageReady();
+  await until(()=>evaluate('!!navigator.serviceWorker.controller',true),'candidate worker control',60000);
+  air(true);shell('svc','wifi','disable');adb('reverse','--remove','tcp:3222');
+  await until(()=>evaluate('navigator.onLine===false',true),'airplane mode before first print');
+  await verifyOfflinePrint('initial candidate roster');
+ }else{
  install('baseline');
  await openScreen();
  await form();await pageReady();
@@ -269,7 +298,7 @@ try{
  air(false);shell('svc','wifi','enable');
  await until(()=>evaluate('navigator.onLine===true'),'restored Android network',45000);
  await evaluate('navigator.serviceWorker.getRegistration().then(r=>r.update()).then(()=>true)');
- await until(()=>evaluate("caches.keys().then(keys=>keys.includes('nataiji-shell-v228'))"),'candidate Service Worker precache',80000);
+ await until(()=>evaluate("caches.keys().then(keys=>keys.includes('nataiji-shell-v229'))"),'candidate Service Worker precache',80000);
  // Precache creation can precede activation. Use the same update control as users.
  await click('#nataijiUpdateNotice button.primary',true);
  await wait(500);
@@ -308,20 +337,7 @@ try{
  assert.equal(await draftExam(newId),'15');
  await record('candidate-offline-edit-and-grade',{newId});
  let printFailure;
- try{
-  await click('[data-prof-nav="reports"]');
-  await click('[data-report-section="individual"]');
-  await click('#pv2PrintClass');
-  await tapSystem(/resource-id="[^"]*:id\/print_button"/,'Android PrintManager Save as PDF');
-  await tapSystem(/resource-id="[^"]*:id\/action_menu_save"|text="SAVE"|text="Save"/,'Android document Save button');
-  const pdfPath=await until(()=>shell('find','/sdcard/Download','/sdcard/Documents','-name','*.pdf','2>/dev/null').split('\n').find(Boolean),'saved Android PDF');
-  adb('pull',pdfPath,path.join(evidence,'android-offline-first-print.pdf'));
-  const imageList=execFileSync('pdfimages',['-list',path.join(evidence,'android-offline-first-print.pdf')],{encoding:'utf8'});
-  assert.match(imageList,/\b168\s+168\b/);
-  await fs.writeFile(path.join(evidence,'pdf-images.txt'),imageList);
-  await record('native-offline-pdf-first-attempt-with-seal');
-
- }catch(error){
+ try{await verifyOfflinePrint('candidate roster')}catch(error){
   printFailure=error;
   await record('native-offline-print-failed',{error:error.message});
   await capture('print-failure').catch(()=>{});

@@ -181,3 +181,25 @@ test('regular student editor still requires explicit guardian consent and retain
  assert.match(editor,/\/api\/family\/contacts/);
  assert.match(editor,/Aucun message/);
 });
+
+test('Mauritanian name fixtures support common variants without guessing mixed or unknown names',async()=>{
+ const fixtures=[
+  ['محمد ولد الشيخ الغزواني','ar','Mohamed Ould Cheikh El Ghazouani'],
+  ['EL-MOCTAR Ould Djay','fr','المختار ولد اجاي'],
+  ['Mariam, Mint Salem','fr','مريم منت سالم'],
+  ['عبد  ٱلله','ar','Abdallahi'],
+  ['عبداللّه ولد أحمد','ar','Abdallahi Ould Ahmed'],
+  ['Aïcha Mint Salem','fr','عائشة منت سالم'],
+  ['Mariem بنت سالم','ar',''],
+  ['Mohamed Unknownfamily','fr','']
+ ];
+ const x=await harness();
+ for(const [source,script,suggestion] of fixtures){
+  x.paste([source]);
+  x.q('[data-edit]').click();
+  assert.equal(x.q(script==='ar'?'[data-fr]':'[data-ar]').value,suggestion,source);
+  assert.equal(x.q(script==='ar'?'[data-ar]':'[data-fr]').value,source.replace(/\s+/g,' '),source);
+  x.q('[data-back]').click();
+ }
+ x.close();
+});

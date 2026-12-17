@@ -1,4 +1,4 @@
-const CACHE = "nataiji-shell-v228";
+const CACHE = "nataiji-shell-v229";
 const ASSETS = [
   "/teacher-touchups-v1.css?v=1",
   "/teacher-account-sheet-v1.css?v=1",
@@ -11,7 +11,7 @@ const ASSETS = [
   "/koutoubi-offline.js?v=1",
   "/koutoubi-resources.js?v=2",
   "/student-import-store.js?v=2",
-  "/student-import.js?v=19",
+  "/student-import.js?v=20",
   "/",
   "/privacy.html",
   "/delete-account.html",
