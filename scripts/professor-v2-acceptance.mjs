@@ -116,7 +116,7 @@ try{
  await page.locator('#pv2StudentName').fill('محمد سالم');
  await page.locator('#pv2StudentNameFr').fill('Mohamed Salem');
  await page.locator('#pv2StudentNns').fill('NNS-001');
- check('student call number is assigned automatically',await page.locator('#pv2StudentCall').inputValue()==='1');
+ check('student call number is assigned automatically',await page.locator('#pv2StudentCall').inputValue()===''&&await page.locator('#pv2StudentCall').getAttribute('placeholder')==='1');
  await page.locator('#pv2StudentSex').selectOption('female');
  await page.locator('#pv2StudentBirthDate').fill('2010-05-03');
  await page.locator('#pv2StudentSave').click();
