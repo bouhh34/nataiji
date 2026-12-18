@@ -2,7 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {recognizeStudentDocument,visionConfigured} from '../src/student-document-vision.js';
 const env={GEMINI_API_KEY:'test-only-key'},image='data:image/jpeg;base64,/9j/';
-const reply=names=>({ok:true,json:async()=>({candidates:[{finishReason:'STOP',content:{parts:[{text:JSON.stringify({names})}]}}]})});
+const reply=names=>({ok:true,json:async()=>({candidates:[{finishReason:'STOP',content:{parts:[{text:JSON.stringify({names,expectedCount:names.length,unreadableCount:0,complete:true})}]}}]})});
 test('cloud reader requires configuration and rejects URLs',async()=>{
  assert.equal(visionConfigured({}),false);
  await assert.rejects(recognizeStudentDocument(image,{env:{}}),/vision_unconfigured/);
@@ -10,7 +10,7 @@ test('cloud reader requires configuration and rejects URLs',async()=>{
 });
 test('preserves source script, order, homonyms and uncertainty with structured Gemini responses',async()=>{
  const names=[{text:'محمد محمدن',uncertain:false},{text:'Sidi Hamoud',uncertain:true},{text:'Sidi Hamoud',uncertain:false}];
- const result=await recognizeStudentDocument(image,{env,fetchImpl:async(url,options)=>{assert.match(url,/generativelanguage.googleapis.com/);const request=JSON.parse(options.body);assert.equal(request.contents[0].parts[0].inlineData.data,'/9j/');assert.deepEqual(request.generationConfig.responseSchema.required,['names']);return reply(names)}});
+ const result=await recognizeStudentDocument(image,{env,fetchImpl:async(url,options)=>{assert.match(url,/generativelanguage.googleapis.com/);const request=JSON.parse(options.body);assert.equal(request.contents[0].parts[0].inlineData.data,'/9j/');assert.deepEqual(request.generationConfig.responseSchema.required,['names','expectedCount','unreadableCount','complete']);return reply(names)}});
  assert.deepEqual(result.names,names);
 });
 test('rejects malformed provider output and handles provider failure',async()=>{
@@ -28,8 +28,8 @@ test('Gemini takes priority and preserves original names with structured image i
   assert.equal(url,'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-lite:generateContent');
   assert.equal(options.headers['x-goog-api-key'],'gemini-test-key');assert.equal(options.headers.Authorization,undefined);
   const request=JSON.parse(options.body);assert.deepEqual(request.contents[0].parts[0].inlineData,{mimeType:'image/jpeg',data:'/9j/'});
-  assert.equal(request.generationConfig.responseMimeType,'application/json');assert.deepEqual(request.generationConfig.responseSchema.required,['names']);
-  return {ok:true,json:async()=>({candidates:[{finishReason:'STOP',content:{parts:[{thought:true,text:'ignore internal thought'},{text:JSON.stringify({names})}]}}]})};
+  assert.equal(request.generationConfig.responseMimeType,'application/json');assert.deepEqual(request.generationConfig.responseSchema.required,['names','expectedCount','unreadableCount','complete']);
+  return {ok:true,json:async()=>({candidates:[{finishReason:'STOP',content:{parts:[{thought:true,text:'ignore internal thought'},{text:JSON.stringify({names,expectedCount:names.length,unreadableCount:0,complete:true})}]}}]})};
  }});assert.deepEqual(result.names,names);
 });
 test('Gemini quota, invalid key and truncated output cannot masquerade as names',async()=>{
@@ -39,7 +39,7 @@ test('Gemini quota, invalid key and truncated output cannot masquerade as names'
 });
 test('unavailable default Gemini model retries once with compatible Flash',async()=>{
  let calls=0;const names=[{text:'محمد محمدن',uncertain:false}];
- const result=await recognizeStudentDocument(image,{env:{GEMINI_API_KEY:'test'},fetchImpl:async url=>{calls++;if(calls===1)return {ok:false,status:404};assert.match(url,/gemini-3.5-flash-lite:generateContent$/);return {ok:true,json:async()=>({candidates:[{finishReason:'STOP',content:{parts:[{text:JSON.stringify({names})}]}}]})}}});assert.equal(calls,2);assert.deepEqual(result.names,names);
+ const result=await recognizeStudentDocument(image,{env:{GEMINI_API_KEY:'test'},fetchImpl:async url=>{calls++;if(calls===1)return {ok:false,status:404};assert.match(url,/gemini-3.5-flash-lite:generateContent$/);return {ok:true,json:async()=>({candidates:[{finishReason:'STOP',content:{parts:[{text:JSON.stringify({names,expectedCount:names.length,unreadableCount:0,complete:true})}]}}]})}}});assert.equal(calls,2);assert.deepEqual(result.names,names);
 });
 
 test('detail OCR keeps a guardian phone tied to the correct original student row',async()=>{
@@ -49,9 +49,9 @@ test('detail OCR keeps a guardian phone tied to the correct original student row
  ];
  const got=await recognizeStudentDocument(image,{env:{GEMINI_API_KEY:'test'},mode:'details',fetchImpl:async(_url,options)=>{
   const req=JSON.parse(options.body);
-  assert.deepEqual(req.generationConfig.responseSchema.required,['students']);
+  assert.deepEqual(req.generationConfig.responseSchema.required,['students','expectedCount','unreadableCount','complete']);
   assert.match(req.systemInstruction.parts[0].text,/SAME ROW/);
-  return {ok:true,json:async()=>({candidates:[{finishReason:'STOP',content:{parts:[{text:JSON.stringify({students})}]}}]})};
+  return {ok:true,json:async()=>({candidates:[{finishReason:'STOP',content:{parts:[{text:JSON.stringify({students,expectedCount:students.length,unreadableCount:0,complete:true})}]}}]})};
  }});
  assert.deepEqual(got.students,students)
 });
@@ -99,3 +99,12 @@ test('tries the stable transcription model before newer general-purpose models o
  }});
  assert.deepEqual(result.names,names);
 });
+
+ test('rejects missing rows, unreadable rows and incomplete page coverage',async()=>{
+ const names=[{text:'محمد محمود',uncertain:false},{text:'Aïcha Salem',uncertain:false},{text:'Aïcha Salem',uncertain:false}];
+ const coverage={expectedCount:3,unreadableCount:0,complete:true};
+ const recognize=payload=>recognizeStudentDocument(image,{env,fetchImpl:async()=>({ok:true,json:async()=>({candidates:[{finishReason:'STOP',content:{parts:[{text:JSON.stringify(payload)}]}}]})})});
+ assert.deepEqual((await recognize({names,...coverage})).names,names);
+ for(const payload of [{names:names.slice(0,2),...coverage},{names,...coverage,complete:false},{names,...coverage,unreadableCount:1},{names:[...names.slice(0,2),{text:'',uncertain:true}],...coverage}])await assert.rejects(recognize(payload),/vision_incomplete/);
+ await assert.rejects(recognize({names}),/vision_invalid_result/);
+ });
