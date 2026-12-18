@@ -69,7 +69,7 @@ function renderCoreSelectors(){
  }
 }
 window.nataijiRenderCoreSelectors=renderCoreSelectors;
-function render(){window.nataijiApplySchoolRoster?.(state);state.marks=state.pupils.map((_,i)=>state.subjects.map((_,j)=>state.marks?.[i]?.[j]??''));const displayName=currentUser?.name||state.teacher;$('#teacherName').childNodes[0].nodeValue=displayName;$('#welcomeName').textContent=displayName;renderCoreSelectors();$('#subjectPicker').innerHTML=state.subjects.map((s,i)=>`<option value="${i}">${esc(s[0])}</option>`).join('');$('#scoreHead').innerHTML=`<tr><th>#</th><th>اسم التلميذ</th>${state.subjects.map(s=>`<th>${esc(s[0])}<br><small>/20</small></th>`).join('')}</tr>`;$('#scores').innerHTML=state.pupils.map((p,i)=>`<tr><td>${i+1}</td><td class="sticky-name">${esc(p[1])}</td>${state.subjects.map((_,j)=>`<td><input class="mark" inputmode="decimal" data-i="${i}" data-j="${j}" value="${state.marks[i][j]}"></td>`).join('')}</tr>`).join('');$('#list').innerHTML=state.pupils.map((p,i)=>`<tr><td>${i+1}</td><td>${esc(p[0])}</td><td>${esc(p[1])}</td><td>${esc(p[2])}</td><td>${esc(p[3])}</td></tr>`).join('');$('#student').innerHTML=state.pupils.map((p,i)=>`<option value="${i}">${esc(p[1])}</option>`).join('');bindMarks();renderMobileScores();renderDashboard();if(!document.querySelector('[data-page="reports"]')?.classList.contains('hidden'))renderReports();applyPermissions();window.nataijiRenderStudentMobileCards?.();window.nataijiRefreshPupilToolbar?.()}
+function render(){window.nataijiApplySchoolRoster?.(state);overlaySchoolGradeDrafts(state);state.marks=state.pupils.map((_,i)=>state.subjects.map((_,j)=>state.marks?.[i]?.[j]??''));const displayName=currentUser?.name||state.teacher;$('#teacherName').childNodes[0].nodeValue=displayName;$('#welcomeName').textContent=displayName;renderCoreSelectors();$('#subjectPicker').innerHTML=state.subjects.map((s,i)=>`<option value="${i}">${esc(s[0])}</option>`).join('');$('#scoreHead').innerHTML=`<tr><th>#</th><th>اسم التلميذ</th>${state.subjects.map(s=>`<th>${esc(s[0])}<br><small>/20</small></th>`).join('')}</tr>`;$('#scores').innerHTML=state.pupils.map((p,i)=>`<tr><td>${i+1}</td><td class="sticky-name">${esc(p[1])}</td>${state.subjects.map((_,j)=>`<td><input class="mark" inputmode="decimal" data-i="${i}" data-j="${j}" value="${state.marks[i][j]}"></td>`).join('')}</tr>`).join('');$('#list').innerHTML=state.pupils.map((p,i)=>`<tr><td>${i+1}</td><td>${esc(p[0])}</td><td>${esc(p[1])}</td><td>${esc(p[2])}</td><td>${esc(p[3])}</td></tr>`).join('');$('#student').innerHTML=state.pupils.map((p,i)=>`<option value="${i}">${esc(p[1])}</option>`).join('');bindMarks();renderMobileScores();renderDashboard();if(!document.querySelector('[data-page="reports"]')?.classList.contains('hidden'))renderReports();applyPermissions();window.nataijiRenderStudentMobileCards?.();window.nataijiRefreshPupilToolbar?.()}
 function markDirty(){if($('#saveState')){$('#saveState').textContent='توجد تغييرات غير محفوظة';$('#saveState').classList.add('dirty')}}
 function cleanMark(v){if(v==='')return '';v=Number(v);if(!Number.isFinite(v))return '';return Math.max(0,Math.min(20,v))}
 function bindMarks(){$$('.mark').forEach(x=>x.oninput=e=>{const v=cleanMark(e.target.value);e.target.value=v;state.marks[+e.target.dataset.i][+e.target.dataset.j]=v;markDirty();renderDashboard()})}
@@ -226,10 +226,9 @@ async function startApp(){
  const epoch=window.__nataijiStateViewEpoch=(window.__nataijiStateViewEpoch||0)+1;
  const context=JSON.stringify([currentUser?.id,currentUser?.schoolId,currentUser?.activeSharedGrant]);
  const isCurrent=()=>epoch===window.__nataijiStateViewEpoch&&context===JSON.stringify([currentUser?.id,currentUser?.schoolId,currentUser?.activeSharedGrant]);
- if(window.nataijiRestoreSchoolImports){
-  await window.nataijiRestoreSchoolImports()?.catch(()=>{});
-  if(!isCurrent())return;
- }
+ const schoolJournal=getSchoolGradeJournal();
+ await Promise.all([schoolJournal?.settled(),window.nataijiRestoreSchoolImports?.()?.catch(()=>{})]);
+ if(!isCurrent())return;
  let remote=null,recoveredLocal=false,recoveryFailure=false;
  const beforeRemote=localState(),beforeScore=localStateDataCount(beforeRemote),activeLocalUser=localStorage.getItem('nataiji-active-user');
  // A previously verified offline session can open its account-scoped snapshot.
@@ -237,21 +236,6 @@ async function startApp(){
  function openCachedWorkspace(){
   if(!isCurrent()||activeLocalUser!==currentUser?.id||!beforeRemote||localStateDataCount(beforeRemote)===0)return false;
   state=normalizeState(beforeRemote);
-  const journal=getSchoolGradeJournal();
-  for(const row of journal?.snapshot()||[]){
-   if(row.account!==gradeAccount())continue;
-   const data=state.classData?.[row.classId];
-   if(!data)continue;
-   const i=(data.pupils||[]).findIndex(p=>String(p?.[7]||p?.[0]||'')===row.pupilKey);
-   const j=(data.subjects||[]).findIndex(x=>String(x?.[4]||'')===row.subjectId);
-   if(i<0||j<0)continue;
-   data.marksByTerm=data.marksByTerm||{};
-   const matrix=data.marksByTerm[row.term]||(data.marksByTerm[row.term]=[]);
-   matrix[i]=matrix[i]||[];matrix[i][j]=row.value;
-   if(String(row.classId)===String(state.activeClassId)&&row.term===state.term){
-    state.marks[i]=state.marks[i]||[];state.marks[i][j]=row.value;
-   }
-  }
   render();setView('home');
   markSaveStatus(gradeText('دون اتصال · النتائج المحفوظة على الجهاز فقط، والمزامنة معلقة','Hors ligne · données sur cet appareil, synchronisation en attente'),true);
   return true
@@ -298,11 +282,33 @@ const gradeExpectedValues=new Map(),gradeQueuedValues=new Map();
 const gradeContext=()=>({account:gradeAccount(),classId:state.activeClassId,term:state.term});
 const gradeKey=c=>JSON.stringify([c.account,c.classId,c.term]);
 const sameGradeContext=c=>gradeKey(c)===gradeKey(gradeContext());
-window.nataijiClearSchoolGradeDrafts=userId=>{try{localStorage.removeItem('nataiji-school-grade-drafts-v1:'+String(userId||''))}catch{}};
+window.nataijiClearSchoolGradeDrafts=async userId=>{
+ const key='nataiji-school-grade-drafts-v1:'+String(userId||'');
+ try{
+  await window.NataijiImportStore?.saveDraft(key,{version:1,rows:[]});
+  localStorage.removeItem(key);
+ }catch{}
+};
 function getSchoolGradeJournal(){
  const id=String(currentUser?.id||'');if(!id||!window.NataijiSchoolGradeJournal)return null;
- if(!schoolGradeJournal||schoolGradeJournalUser!==id){schoolGradeJournal=new window.NataijiSchoolGradeJournal(localStorage,id);schoolGradeJournalUser=id}
+ if(!schoolGradeJournal||schoolGradeJournalUser!==id){schoolGradeJournal=new window.NataijiSchoolGradeJournal(localStorage,id,window.NataijiImportStore);schoolGradeJournalUser=id}
  return schoolGradeJournal
+}
+function overlaySchoolGradeDrafts(workspace){
+ for(const row of getSchoolGradeJournal()?.snapshot()||[]){
+  if(row.account!==gradeAccount())continue;
+  const data=workspace.classData?.[row.classId],active=String(workspace.activeClassId)===row.classId;
+  const pupils=active?workspace.pupils:data?.pupils,subjects=active?workspace.subjects:data?.subjects;
+  const i=(pupils||[]).findIndex(pupil=>String(pupil[7]||pupil[0]||'')===row.pupilKey);
+  const j=(subjects||[]).findIndex(subject=>String(subject[4]||'')===row.subjectId);
+  if(i<0||j<0)continue;
+  const write=matrix=>{matrix[i]??=[];matrix[i][j]=row.value};
+  if(data){data.marksByTerm??={};write(data.marksByTerm[row.term]??=[])}
+  if(active){
+   workspace.marksByTerm??={};write(workspace.marksByTerm[row.term]??=[]);
+   if(row.term===String(workspace.term))write(workspace.marks);
+  }
+ }
 }
 function rowsForGradeContext(context){return(getSchoolGradeJournal()?.snapshot()||[]).filter(r=>r.account===context.account&&r.classId===String(context.classId)&&r.term===String(context.term))}
 function gradeCellKey(context,pupilKey,subjectId){return JSON.stringify([context.account,context.classId,context.term,pupilKey,subjectId])}
@@ -355,10 +361,9 @@ function queueGradeSave(context,operation,onSaved,onFailed){
  const run=async()=>{
   try{
    if(context.account!==gradeAccount())throw new Error('save_account_changed');
-   if(globalThis.navigator?.onLine===false)throw new TypeError('offline');
    const result=await operation();
    if(!result?.ok)throw new Error('marks_save_failed');
-   onSaved?.(result);
+   await onSaved?.(result);
    return true;
   }catch(error){failedGradeSaves.set(key,true);onFailed?.(error);return false}
   finally{
@@ -366,7 +371,8 @@ function queueGradeSave(context,operation,onSaved,onFailed){
    if(remaining)pendingGradeSaves.set(key,remaining);else pendingGradeSaves.delete(key);
    if(sameGradeContext(context)){
     const hasFailure=failedGradeSaves.has(key),drafts=rowsForGradeContext(context);
-    if(remaining)markSaveStatus(gradeText('جارٍ حفظ النتائج…','Enregistrement des notes…'),true);
+    if(!getSchoolGradeJournal()?.available)markSaveStatus(gradeText('تعذر تثبيت المسودة على الجهاز؛ أعد المحاولة دون إغلاق التطبيق','Le brouillon ne peut pas être enregistré ; réessayez sans fermer l’application'),true);
+    else if(remaining)markSaveStatus(gradeText('جارٍ حفظ النتائج…','Enregistrement des notes…'),true);
     else if(drafts.some(r=>r.conflictValue!==undefined))markSaveStatus(gradeText('يوجد تعارض يحتاج مراجعتك','Un conflit nécessite votre choix'),true);
     else if(hasFailure&&drafts.length&&globalThis.navigator?.onLine===false)markSaveStatus(gradeText(`الاتصال منقطع؛ ${drafts.length} درجة محفوظة على هذا الجهاز` ,`Hors connexion ; ${drafts.length} note(s) gardée(s) sur cet appareil`),true);
     else if(hasFailure&&drafts.length)markSaveStatus(gradeText(`تعذر المزامنة؛ ${drafts.length} درجة محفوظة محليًا — اضغط حفظ النتائج للمحاولة` ,`Synchronisation impossible ; ${drafts.length} note(s) gardée(s) localement — appuyez sur Enregistrer`),true);
@@ -399,8 +405,14 @@ function persistMarkCell(input){
  const data=state.classData?.[context.classId];if(data){data.marksByTerm=data.marksByTerm||{};data.marksByTerm[context.term]=structuredClone(state.marks)}
  const journal=getSchoolGradeJournal(),draft=journal?.stage(context,pupilKey,subjectId,expectedValue,value);
  if(!journal?.available)markSaveStatus(gradeText('تعذر حفظ نسخة الدرجة على هذا الجهاز؛ أبق التطبيق مفتوحًا حتى يتصل الخادم','Impossible de garder une copie locale ; gardez l’application ouverte jusqu’au retour du réseau'),true);
- return queueGradeSave(context,()=>api('/api/mark',{method:'PUT',body:JSON.stringify(payload)}),()=>{
-  if(draft)journal?.ack([{...draft,expected:expectedValue,value}]);
+ return queueGradeSave(context,async()=>{
+  if(!draft||!await journal.settled())throw Error('grade_draft_not_committed');
+  if(context.account!==gradeAccount())throw Error('save_account_changed');
+  if(navigator.onLine===false||window.__nataijiOfflineActive)throw new TypeError('offline');
+  return api('/api/mark',{method:'PUT',body:JSON.stringify(payload)});
+ },async()=>{
+  journal.ack([{...draft,expected:expectedValue,value}]);
+  if(!await journal.settled())throw Error('grade_draft_ack_not_committed');
   gradeExpectedValues.set(cellKey,value);if(gradeQueuedValues.get(cellKey)===value)gradeQueuedValues.delete(cellKey);
   if(sameGradeContext(context))try{localStorage.setItem('nataiji-data',JSON.stringify(state))}catch{}
  },error=>{
@@ -416,7 +428,7 @@ function flushSchoolGradeJournal(contextFilter=null){
  return run;
 }
 async function runSchoolGradeFlush(contextFilter=null){
- let activeStateChanged=false;const journal=getSchoolGradeJournal();if(!journal?.available){if(sameGradeContext(contextFilter||gradeContext()))markSaveStatus(gradeText('تعذر قراءة مسودات الدرجات المحلية؛ لا تحذف بيانات التطبيق','Impossible de lire les brouillons locaux ; ne supprimez pas les données de l’application'),true);return false}
+ let activeStateChanged=false;const journal=getSchoolGradeJournal();if(!journal||!await journal.settled()){if(sameGradeContext(contextFilter||gradeContext()))markSaveStatus(gradeText('تعذر قراءة مسودات الدرجات المحلية؛ لا تحذف بيانات التطبيق','Impossible de lire les brouillons locaux ; ne supprimez pas les données de l’application'),true);return false}
  if(globalThis.navigator?.onLine===false||window.__nataijiOfflineActive){const ctx=contextFilter||gradeContext();if(sameGradeContext(ctx))markSaveStatus(gradeText('الاتصال منقطع؛ ستتم المحاولة عند عودته','Hors connexion ; nouvelle tentative au retour du réseau'),true);return false}
  if(window.nataijiSyncSchoolRoster&&!await window.nataijiSyncSchoolRoster())return false;
  for(const row of journal.snapshot()){
@@ -428,7 +440,7 @@ async function runSchoolGradeFlush(contextFilter=null){
   if(row.conflictValue!==undefined){showGradeConflict(row,row.conflictValue);return false}
   try{
    await api('/api/mark',{method:'PUT',body:JSON.stringify({classId:row.classId,term:row.term,pupilKey:row.pupilKey,subjectId:row.subjectId,value:row.value,expectedValue:row.expected})});
-   journal.ack([row]);const cellKey=gradeCellKey({account:row.account,classId:row.classId,term:row.term},row.pupilKey,row.subjectId);gradeExpectedValues.set(cellKey,row.value);if(gradeQueuedValues.get(cellKey)===row.value)gradeQueuedValues.delete(cellKey);const newer=journal.snapshot().some(r=>r.account===row.account&&r.classId===row.classId&&r.term===row.term&&r.pupilKey===row.pupilKey&&r.subjectId===row.subjectId);if(!newer){updateLocalGrade(row,row.value,false);activeStateChanged=true}const key=gradeKey({account:row.account,classId:row.classId,term:row.term});
+   journal.ack([row]);if(!await journal.settled())throw Error('grade_draft_ack_not_committed');const cellKey=gradeCellKey({account:row.account,classId:row.classId,term:row.term},row.pupilKey,row.subjectId);gradeExpectedValues.set(cellKey,row.value);if(gradeQueuedValues.get(cellKey)===row.value)gradeQueuedValues.delete(cellKey);const newer=journal.snapshot().some(r=>r.account===row.account&&r.classId===row.classId&&r.term===row.term&&r.pupilKey===row.pupilKey&&r.subjectId===row.subjectId);if(!newer){updateLocalGrade(row,row.value,false);activeStateChanged=true}const key=gradeKey({account:row.account,classId:row.classId,term:row.term});
    if(!rowsForGradeContext({account:row.account,classId:row.classId,term:row.term}).length)failedGradeSaves.delete(key);
   }catch(error){
    if(error.code==='mark_target_not_found')continue;
@@ -445,7 +457,13 @@ async function runSchoolGradeFlush(contextFilter=null){
 window.nataijiFlushSchoolGrades=flushSchoolGradeJournal;
 window.addEventListener('online',()=>{void flushSchoolGradeJournal()});
 document.addEventListener('input',e=>{const el=e.target;if(!el?.matches?.('.mark,.mobile-mark'))return;const i=Number(el.dataset.i),j=Number(el.dataset.j),p=state.pupils?.[i],sub=state.subjects?.[j],pupilKey=String(p?.[7]||p?.[0]||''),subjectId=String(sub?.[4]||'');if(!pupilKey||!subjectId)return;const ctx=gradeContext(),id=gradeCellKey(ctx,pupilKey,subjectId);if(!gradeExpectedValues.has(id))gradeExpectedValues.set(id,String(state.marks?.[i]?.[j]??''))},true);
-document.addEventListener('input',e=>{const el=e.target;if(!el?.matches?.('.mark,.mobile-mark'))return;const i=Number(el.dataset.i),j=Number(el.dataset.j),p=state.pupils?.[i],sub=state.subjects?.[j],pupilKey=String(p?.[7]||p?.[0]||''),subjectId=String(sub?.[4]||'');if(!pupilKey||!subjectId)return;const max=Number(sub?.[3])>0?Number(sub[3]):20,check=typeof window.nataijiValidateGradeValue==='function'?window.nataijiValidateGradeValue(String(el.value??'').trim(),max):{ok:true,value:el.value};if(!check.ok)return;const ctx=gradeContext(),id=gradeCellKey(ctx,pupilKey,subjectId),expected=String(gradeQueuedValues.has(id)?gradeQueuedValues.get(id):(gradeExpectedValues.get(id)??(state.marks?.[i]?.[j]??''))),jrn=getSchoolGradeJournal();jrn?.stage(ctx,pupilKey,subjectId,expected,check.value);if(jrn?.available)markSaveStatus(gradeText('حُفظت المسودة على هذا الجهاز؛ جارٍ انتظار مزامنتها','Brouillon gardé sur cet appareil ; synchronisation en attente'),true);else markSaveStatus(gradeText('تعذر حفظ نسخة محلية؛ أبق التطبيق مفتوحًا حتى يتصل الخادم','Impossible de garder une copie locale ; gardez l’application ouverte jusqu’au retour du réseau'),true)},false);
+document.addEventListener('input',e=>{const el=e.target;if(!el?.matches?.('.mark,.mobile-mark'))return;const i=Number(el.dataset.i),j=Number(el.dataset.j),p=state.pupils?.[i],sub=state.subjects?.[j],pupilKey=String(p?.[7]||p?.[0]||''),subjectId=String(sub?.[4]||'');if(!pupilKey||!subjectId)return;const max=Number(sub?.[3])>0?Number(sub[3]):20,check=typeof window.nataijiValidateGradeValue==='function'?window.nataijiValidateGradeValue(String(el.value??'').trim(),max):{ok:true,value:el.value};if(!check.ok)return;const ctx=gradeContext(),id=gradeCellKey(ctx,pupilKey,subjectId),expected=String(gradeQueuedValues.has(id)?gradeQueuedValues.get(id):(gradeExpectedValues.get(id)??(state.marks?.[i]?.[j]??''))),jrn=getSchoolGradeJournal();const draft=jrn?.stage(ctx,pupilKey,subjectId,expected,check.value);
+ markSaveStatus(gradeText('جارٍ حفظ المسودة على الجهاز…','Enregistrement du brouillon sur cet appareil…'),true);
+ void jrn?.settled().then(committed=>{
+  if(!sameGradeContext(ctx)||pendingGradeSaves.get(gradeKey(ctx)))return;
+  markSaveStatus(committed&&draft?gradeText('حُفظت المسودة على هذا الجهاز؛ جارٍ انتظار مزامنتها','Brouillon gardé sur cet appareil ; synchronisation en attente'):
+   gradeText('تعذر حفظ المسودة محليًا؛ أعد المحاولة دون إغلاق التطبيق','Impossible d’enregistrer le brouillon ; réessayez sans fermer l’application'),true);
+ })},false);
 // Absence buttons commit the local mark BEFORE dispatching "change". Capture the
 // previous server baseline first or a blank -> absent edit becomes a false 409.
 document.addEventListener('click',e=>{
@@ -475,6 +493,12 @@ $('#saveGrades').onclick=async()=>{
   // must not resend the whole matrix because teacher/subject scopes can differ
   // from the full server matrix. It only flushes pending autosaves and confirms
   // that no cell save failed.
+  const localJournal=getSchoolGradeJournal();
+  if(localJournal&&!await localJournal.settled()){
+   if(!await localJournal.retry())throw Error('grade_draft_not_committed');
+   for(const row of localJournal.snapshot())updateLocalGrade(row,row.value,false);
+   render();
+  }
   const focused=document.activeElement;
   if(focused?.matches?.('.mark,.mobile-mark')){
    focused.dispatchEvent(new Event('change',{bubbles:true}));

@@ -1072,7 +1072,7 @@ function openProfessorDeleteAccount(){
  q('#profDeleteAccountNow',m.wrap).onclick=async()=>{
   const password=q('#profDeletePassword',m.wrap).value,confirm=q('#profDeleteConfirm',m.wrap).value.trim(),msg=q('.professor-msg',m.wrap),btn=q('#profDeleteAccountNow',m.wrap);
   if(!password||!confirm){msg.textContent=tr('أدخل كلمة المرور وكلمة التأكيد.','Saisissez le mot de passe et la confirmation.');return}
-  btn.disabled=true;try{await api('/api/account',{method:'DELETE',body:JSON.stringify({password,confirm})});gradeJournal?.clear();await gradeJournal?.settled();window.nataijiClearSchoolGradeDrafts?.(currentUser?.id);localStorage.removeItem('nataiji-data');localStorage.removeItem('nataiji-active-user');location.reload()}catch(e){msg.textContent=e.code==='bad_password'?tr('كلمة المرور غير صحيحة.','Mot de passe incorrect.'):tr('تعذر حذف الحساب. تحقق من كلمة التأكيد ثم أعد المحاولة.','Impossible de supprimer le compte. Vérifiez la confirmation puis réessayez.')}finally{btn.disabled=false}
+  btn.disabled=true;try{await api('/api/account',{method:'DELETE',body:JSON.stringify({password,confirm})});gradeJournal?.clear();await gradeJournal?.settled();await window.nataijiClearSchoolGradeDrafts?.(currentUser?.id);localStorage.removeItem('nataiji-data');localStorage.removeItem('nataiji-active-user');location.reload()}catch(e){msg.textContent=e.code==='bad_password'?tr('كلمة المرور غير صحيحة.','Mot de passe incorrect.'):tr('تعذر حذف الحساب. تحقق من كلمة التأكيد ثم أعد المحاولة.','Impossible de supprimer le compte. Vérifiez la confirmation puis réessayez.')}finally{btn.disabled=false}
  }
 }
 

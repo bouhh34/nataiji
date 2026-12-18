@@ -457,13 +457,13 @@ try{
   void registration.update().catch(error=>console.warn('QA update request failed',error));
   return true;
  })`,true),'request candidate Service Worker update');
- await until(()=>evaluate("caches.keys().then(keys=>keys.includes('nataiji-shell-v239'))",true),'candidate Service Worker precache',80000);
+ await until(()=>evaluate("caches.keys().then(keys=>keys.includes('nataiji-shell-v240'))",true),'candidate Service Worker precache',80000);
  // Precache creation can precede activation. Use the same update control as users.
  await click('#nataijiUpdateNotice button.primary',true);
  await wait(500);
  cdp.close();
  cdp=await deviceClient();
- await until(()=>evaluate("Array.from(document.scripts).some(s=>s.src.includes('professor-v2.js?v=116'))",true),'updated WebView app shell',60000);
+ await until(()=>evaluate("Array.from(document.scripts).some(s=>s.src.includes('professor-v2.js?v=117'))",true),'updated WebView app shell',60000);
  assert.equal(await draftExam('old'),'12');
  const resumed=await until(()=>evaluate(`(() => {
   if(document.querySelector('#profSyncStatus')?.getClientRects().length)return 'professor';

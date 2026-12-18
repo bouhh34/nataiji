@@ -54,3 +54,53 @@ test('manual and reconnect synchronization must pass through one serialized queu
  assert.equal(peak,1);
  assert.deepEqual(calls,['auto','manual','retry']);
 });
+
+test('school drafts are confirmed only after a durable write and recover without a localStorage mirror',async()=>{
+ const rows=new Map(),legacy=storage();
+ let complete,fail=false;
+ const store={
+  async load(key){return {draft:structuredClone(rows.get(key))}},
+  async saveDraft(key,data){
+   if(fail)throw Error('temporary IndexedDB failure');
+   if(complete)await complete;
+   rows.set(key,structuredClone(data));
+  }
+ };
+ const school=new Journal(legacy,'user-a',store);
+ assert.equal(await school.settled(),true);
+ let release;
+ complete=new Promise(resolve=>{release=resolve});
+ school.stage(context,'p-1','math','','0');
+ assert.equal(school.committing,true);
+ assert.equal(rows.get(school.key).rows.length,0);
+ release();assert.equal(await school.settled(),true);
+ const reopened=new Journal(storage(),'user-a',store);
+ await reopened.settled();
+ assert.equal(reopened.snapshot()[0].value,'0');
+ fail=true;
+ reopened.stage(context,'p-2','math','','غائب');
+ assert.equal(await reopened.settled(),false);
+ assert.equal(reopened.snapshot().length,2);
+ fail=false;
+ assert.equal(await reopened.retry(),true);
+ const again=new Journal(storage(),'user-a',store);
+ assert.equal(await again.settled(),true);
+ assert.deepEqual(Array.from(again.snapshot(),row=>row.value),['0','غائب']);
+});
+
+test('school grade overlay ignores temporarily absent pupils and applies their drafts after the roster arrives',()=>{
+ const app=fs.readFileSync(new URL('../public/app.js',import.meta.url),'utf8');
+ const env=vm.createContext({gradeAccount:()=>context.account,getSchoolGradeJournal:()=>journal});
+ const journal=new Journal(storage(),'user-a');
+ journal.stage(context,'new-key','math','','0');
+ vm.runInContext(app.slice(app.indexOf('function overlaySchoolGradeDrafts'),app.indexOf('function rowsForGradeContext')),env);
+ const state={activeClassId:'class-a',term:'term-1',pupils:[],subjects:[['math','','','','math']],marks:[],
+  classData:{'class-a':{marksByTerm:{}}},marksByTerm:{}};
+ env.overlaySchoolGradeDrafts(state);
+ assert.equal(state.marks.length,0);
+ assert.equal(journal.snapshot().length,1);
+ state.pupils=[['','new pupil','','','','',null,'new-key']];
+ env.overlaySchoolGradeDrafts(state);
+ assert.equal(state.marks[0][0],'0');
+ assert.equal(state.classData['class-a'].marksByTerm['term-1'][0][0],'0');
+});
