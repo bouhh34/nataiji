@@ -270,7 +270,7 @@ async function runImport(){
  await until(()=>evaluate('!!navigator.serviceWorker.controller',true),'candidate Service Worker cache',60000);
  await openImportRoster(true);
  await fill('[data-text]',Array.from({length:25},(_,i)=>'محمد سالم '+(i+1)).join('\n'));
- await click('[data-review]');
+ assert.equal(await evaluate("document.querySelector('[data-review]')===null",true),true,'manual review gate must not exist');
  await until(()=>evaluate("document.querySelectorAll('.nti-review-list [data-row]').length===25",true),'25 pupil review');
  const footer=await evaluate(`(() => {
   const button=document.querySelector('[data-save]'),body=document.querySelector('.nataiji-student-import-modal .professor-modal-body');
