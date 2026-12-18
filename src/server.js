@@ -609,7 +609,8 @@ app.put('/api/professor/profile',auth,professorSpaceActor,async(req,res)=>{
 app.put('/api/professor/classes/:classId/roster',auth,professorSpaceActor,async(req,res)=>{
  if(req.user.role!=='professor')return res.status(403).json({error:'forbidden'});
  if(!pool)return res.status(503).json({error:'durable_storage_required'});
- const raw=req.body?.changes??[],removeStudentId=req.body?.removeStudentId;
+ const raw=req.body?.changes??[],removeStudentId=req.body?.removeStudentId,operationId=req.body?.operationId;
+ if(operationId!==undefined&&(typeof operationId!=='string'||!operationId.trim()||operationId.length>512))return res.status(400).json({error:'invalid_roster_operation_id'});
  const removing=typeof removeStudentId==='string'&&removeStudentId.length>0&&removeStudentId.length<=120;
  if(!Array.isArray(raw)||(!raw.length&&!removing)||raw.length&&removeStudentId!==undefined||raw.length>800||raw.some(x=>!x?.student||!Object.hasOwn(x,'expected')))return res.status(400).json({error:'invalid_professor_roster'});
  const changes=raw.map(row=>({student:professorStudentData(row.student),expected:row.expected==null?null:professorStudentData(row.expected),autoCall:row.autoCall===true}));
@@ -628,6 +629,21 @@ app.put('/api/professor/classes/:classId/roster',auth,professorSpaceActor,async(
    if(room?.role!=='owner')throw Object.assign(Error('forbidden'),{status:403});
    applyProfessorSharedClassData(cls,room.data);
   }
+  // Profile and shared-room locks serialize writes before checking the durable receipt.
+  // Scope by authenticated actor and class; never trust the client key as a database key.
+  const receiptKey=operationId===undefined?null:'professor-roster-operation:'+digest(JSON.stringify([userId,cls.id,cls.sharedClassId||null,operationId]));
+  const fingerprint=digest(JSON.stringify({changes,removeStudentId}));
+  if(receiptKey){
+   const receiptRow=await client.query('SELECT value FROM kv_store WHERE key=$1',[receiptKey]);
+   if(receiptRow.rowCount){
+    const receipt=JSON.parse(receiptRow.rows[0].value);
+    if(receipt.fingerprint!==fingerprint)throw Object.assign(Error('professor_roster_operation_conflict'),{status:409});
+    // Return the original acknowledgement, but force the client to refresh
+    // authoritative state rather than overlay an obsolete roster revision.
+    await client.query('COMMIT');
+    return res.json({...receipt.response,previousRevision:null,replayed:true});
+   }
+  }
   const existingIds=new Set(cls.students.map(student=>student.id));
   const removed=await removedPupilKeys(client,changes.filter(({student})=>!existingIds.has(student.id)).map(({student})=>removedProfessorPupilKey(userId,cls,student.id)));
   if(removed.size)throw Object.assign(Error('professor_roster_conflict'),{status:409});
@@ -642,8 +658,10 @@ app.put('/api/professor/classes/:classId/roster',auth,professorSpaceActor,async(
    if(room)await client.query('UPDATE nataiji_professor_classrooms SET data=$2::jsonb,updated_at=now() WHERE class_id=$1',[cls.sharedClassId,JSON.stringify({...room.data,...professorSharedClassData(cls)})]);
    await client.query('UPDATE nataiji_professor_profiles SET data=$2::jsonb,updated_at=now() WHERE user_id=$1',[userId,JSON.stringify(profile)]);
   }
+  const response={ok:true,classId:cls.id,count:result.students.length,studentIds:result.students.map(x=>x.id),changed:result.changed,...(removing?{removedStudentId:removeStudentId}:{}),previousRevision,revision:professorProfileRevision(profile)};
+  if(receiptKey)await client.query('INSERT INTO kv_store(key,value) VALUES($1,$2)',[receiptKey,JSON.stringify({fingerprint,response})]);
   await client.query('COMMIT');
-  res.json({ok:true,classId:cls.id,count:result.students.length,studentIds:result.students.map(x=>x.id),changed:result.changed,...(removing?{removedStudentId:removeStudentId}:{}),previousRevision,revision:professorProfileRevision(profile)});
+  res.json(response);
  }catch(error){
   await client.query('ROLLBACK');
   if(error.status)return res.status(error.status).json({error:error.message});
