@@ -457,7 +457,7 @@ try{
   void registration.update().catch(error=>console.warn('QA update request failed',error));
   return true;
  })`,true),'request candidate Service Worker update');
- await until(()=>evaluate("caches.keys().then(keys=>keys.includes('nataiji-shell-v240'))",true),'candidate Service Worker precache',80000);
+ await until(()=>evaluate("caches.keys().then(keys=>keys.includes('nataiji-shell-v241'))",true),'candidate Service Worker precache',80000);
  // Precache creation can precede activation. Use the same update control as users.
  await click('#nataijiUpdateNotice button.primary',true);
  await wait(500);

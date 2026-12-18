@@ -24,7 +24,8 @@ function bootstrapHarness(){
   state:null,storageMode:'postgres',localStorage:{
    getItem:key=>local.get(key)??null,setItem:(key,value)=>local.set(key,value),removeItem:key=>local.delete(key)
   },
-  localState:()=>null,localStateDataCount:()=>0,
+  localState:()=>null,localStateDataCount:()=>0,schoolRosterReadFailed:false,
+  getSchoolGradeJournal:()=>({settled:async()=>true}),
   recoveryStorageKey:id=>'recovery:'+id,
   normalizeState:s=>structuredClone(s),structuredClone,
   render:()=>{events.push(['render',ctx.state?.activeClassId,ctx.state?.subjects?.length])},
@@ -58,6 +59,8 @@ test('late bootstrap data cannot replace more recent class navigation',async()=>
  let release;
  ctx.api=()=>new Promise(resolve=>{release=resolve});
  const stale=ctx.bootstrap();
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(typeof release,'function');
  window.__nataijiStateViewEpoch++;
  ctx.api=async()=>({user:ctx.currentUser,state:{activeClassId:'2af',pupils:[],subjects:[]}});
  await ctx.bootstrap();

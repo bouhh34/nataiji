@@ -227,8 +227,11 @@ async function startApp(){
  const context=JSON.stringify([currentUser?.id,currentUser?.schoolId,currentUser?.activeSharedGrant]);
  const isCurrent=()=>epoch===window.__nataijiStateViewEpoch&&context===JSON.stringify([currentUser?.id,currentUser?.schoolId,currentUser?.activeSharedGrant]);
  const schoolJournal=getSchoolGradeJournal();
- await Promise.all([schoolJournal?.settled(),window.nataijiRestoreSchoolImports?.()?.catch(()=>{})]);
+ const [,rosterReady]=await Promise.all([
+  schoolJournal?.settled(),Promise.resolve(window.nataijiRestoreSchoolImports?.()).then(()=>true,()=>false)
+ ]);
  if(!isCurrent())return;
+ schoolRosterReadFailed=!rosterReady;
  let remote=null,recoveredLocal=false,recoveryFailure=false;
  const beforeRemote=localState(),beforeScore=localStateDataCount(beforeRemote),activeLocalUser=localStorage.getItem('nataiji-active-user');
  // A previously verified offline session can open its account-scoped snapshot.
@@ -237,7 +240,9 @@ async function startApp(){
   if(!isCurrent()||activeLocalUser!==currentUser?.id||!beforeRemote||localStateDataCount(beforeRemote)===0)return false;
   state=normalizeState(beforeRemote);
   render();setView('home');
-  markSaveStatus(gradeText('دون اتصال · النتائج المحفوظة على الجهاز فقط، والمزامنة معلقة','Hors ligne · données sur cet appareil, synchronisation en attente'),true);
+  markSaveStatus(schoolRosterReadFailed?
+   gradeText('تعذر استعادة قائمة التلاميذ المحلية؛ أعد المحاولة','Impossible de restaurer la liste locale ; réessayez'):
+   gradeText('دون اتصال · النتائج المحفوظة على الجهاز فقط، والمزامنة معلقة','Hors ligne · données sur cet appareil, synchronisation en attente'),true);
   return true
  }
  if(window.__nataijiOfflineActive&&openCachedWorkspace())return;
@@ -277,6 +282,7 @@ let markCellSaveTail=Promise.resolve();
 const pendingGradeSaves=new Map(),failedGradeSaves=new Map();
 const gradeText=(ar,fr)=>document.documentElement.lang==='fr'?fr:ar;
 const gradeAccount=()=>JSON.stringify([currentUser?.id,currentUser?.schoolId,currentUser?.activeSharedGrant]);
+let schoolRosterReadFailed=false;
 let manualGradeSaveActive=false,schoolGradeJournal=null,schoolGradeJournalUser='',activeGradeConflictDialog=null;
 const gradeExpectedValues=new Map(),gradeQueuedValues=new Map();
 const gradeContext=()=>({account:gradeAccount(),classId:state.activeClassId,term:state.term});
@@ -429,6 +435,10 @@ function flushSchoolGradeJournal(contextFilter=null){
 }
 async function runSchoolGradeFlush(contextFilter=null){
  let activeStateChanged=false;const journal=getSchoolGradeJournal();if(!journal||!await journal.settled()){if(sameGradeContext(contextFilter||gradeContext()))markSaveStatus(gradeText('تعذر قراءة مسودات الدرجات المحلية؛ لا تحذف بيانات التطبيق','Impossible de lire les brouillons locaux ; ne supprimez pas les données de l’application'),true);return false}
+ if(schoolRosterReadFailed){
+  try{await window.nataijiRestoreSchoolImports?.();schoolRosterReadFailed=false;render()}
+  catch{markSaveStatus(gradeText('قائمة التلاميذ المحلية غير متاحة؛ أعد المحاولة','Liste locale indisponible ; réessayez'),true);return false}
+ }
  if(globalThis.navigator?.onLine===false||window.__nataijiOfflineActive){const ctx=contextFilter||gradeContext();if(sameGradeContext(ctx))markSaveStatus(gradeText('الاتصال منقطع؛ ستتم المحاولة عند عودته','Hors connexion ; nouvelle tentative au retour du réseau'),true);return false}
  if(window.nataijiSyncSchoolRoster&&!await window.nataijiSyncSchoolRoster())return false;
  for(const row of journal.snapshot()){
@@ -496,7 +506,6 @@ $('#saveGrades').onclick=async()=>{
   const localJournal=getSchoolGradeJournal();
   if(localJournal&&!await localJournal.settled()){
    if(!await localJournal.retry())throw Error('grade_draft_not_committed');
-   for(const row of localJournal.snapshot())updateLocalGrade(row,row.value,false);
    render();
   }
   const focused=document.activeElement;
@@ -507,7 +516,7 @@ $('#saveGrades').onclick=async()=>{
   await markCellSaveTail.catch(()=>{});
   while((pendingGradeSaves.get(key)||0)>0)await new Promise(r=>setTimeout(r,40));
   if(!sameGradeContext(context))return;
-  if(failedGradeSaves.has(key)||rowsForGradeContext(context).length){const synced=await flushSchoolGradeJournal(context);if(!synced||rowsForGradeContext(context).length)throw new Error('cell_save_failed');failedGradeSaves.delete(key)}
+  if(schoolRosterReadFailed||failedGradeSaves.has(key)||rowsForGradeContext(context).length){const synced=await flushSchoolGradeJournal(context);if(!synced||rowsForGradeContext(context).length)throw new Error('cell_save_failed');failedGradeSaves.delete(key)}
   localStorage.setItem('nataiji-data',JSON.stringify(state));
   markSaveStatus(gradeText('تم حفظ النتائج على الخادم','Notes enregistrées sur le serveur'),false);
  }catch(error){

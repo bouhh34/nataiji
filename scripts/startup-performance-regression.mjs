@@ -12,7 +12,7 @@ test('all application entrypoint scripts download without blocking the HTML pars
  assert.ok(scripts.length>=35);
  assert.ok(scripts.every(attributes=>/\bdefer\b/.test(attributes)));
  const names=scripts.map(attributes=>attributes.match(/src="([^"]+)"/)?.[1]);
- for(const [first,second] of [['/app.js?v=59','/auth-access-v2.js?v=59'],['/grade-journal.js?v=4','/professor-v2.js?v=117'],['/auth-access-v2.js?v=59','/luxury-ui-v1.js?v=6']]){
+ for(const [first,second] of [['/app.js?v=60','/auth-access-v2.js?v=59'],['/grade-journal.js?v=4','/professor-v2.js?v=117'],['/auth-access-v2.js?v=59','/luxury-ui-v1.js?v=6']]){
   assert.ok(names.indexOf(first)>=0&&names.indexOf(second)>names.indexOf(first),first+' should precede '+second);
  }
  const cacheAssets=JSON.parse(sw.match(/const ASSETS = ([\s\S]*?);/)[1]);
@@ -96,7 +96,7 @@ test('login, session restore and UI updates ship as versioned assets in the curr
 });
 
 test('session and login downloads receive preload priority with unchanged execution order',()=>{
- const paths=['/offline-session-v1.js?v=3','/app.js?v=59','/auth-access-v2.js?v=59'];
+ const paths=['/offline-session-v1.js?v=3','/app.js?v=60','/auth-access-v2.js?v=59'];
  const positions=[];
  for(const path of paths){
   assert.ok(html.includes('<link rel="preload" href="'+path+'" as="script" />'));
