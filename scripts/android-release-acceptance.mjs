@@ -545,8 +545,16 @@ try{
  await until(()=>evaluate(restoredCalls,true),'local deletion after immediate force-stop');
  await openGrades(newId);
  assert.equal(await evaluate(`document.querySelector('[data-exam][data-sid="${newId}"]').value`,true),'15');
+ await record('android-offline-deletion-survived-force-stop',{count:5});
+ await db.query("UPDATE kv_store SET expires_at=now()-interval '1 day' WHERE key LIKE 'nataiji:session:%'");
+ const writesBeforeDeletionSync=mutations;
  blockWrites=false;
  adb('reverse','tcp:3222','tcp:3222');air(false);shell('svc','wifi','enable');
+ await until(()=>evaluate("!!document.querySelector('#auth2Form input[name=identifier]')?.getClientRects().length",true),'login required before synchronizing deletion',60000);
+ assert.equal(mutations,writesBeforeDeletionSync,'the queued deletion must wait for reauthentication');
+ await form();await pageReady();
+ cookie='';
+ assert.equal((await api('/api/auth/login','POST',{identifier:email,password})).status,200);
  await until(async()=>{
   const fresh=(await api('/api/professor/profile')).json.profile;
   const pupils=fresh.classes[0].students;
