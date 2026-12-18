@@ -203,3 +203,69 @@ test('Mauritanian name fixtures support common variants without guessing mixed o
  }
  x.close();
 });
+
+// Independently transcribed expectations. These are synthetic combinations, not
+// a list of real pupils. The two full-name examples below use public AMI forms.
+const referenceGivenNames=[
+ ['محمد','Mohamed','ولد'],['محمد الأمين','Mohamed Lemine','ولد'],['أحمدو','Ahmedou','ولد'],
+ ['عبد الله','Abdallahi','ولد'],['عبد الرحمن','Abderrahmane','ولد'],['عبد الودود','Abdel Wedoud','ولد'],
+ ['عبد القادر','Abdel Kader','ولد'],['محمدن','Mohameden','ولد'],['سيدي','Sidi','ولد'],
+ ['يحيى','Yahya','ولد'],['فاطمة','Fatimetou','بنت'],['خديجة','Khadijetou','بنت'],
+ ['عائشة','Aïcha','بنت'],['مريم','Mariem','بنت'],['آمنة','Amnetou','بنت'],
+ ['أمينة','Amina','بنت'],['زينب','Zeinebou','بنت'],['معلومة','Maâlouma','بنت'],
+ ['محمود','Mahmoud','ولد'],['إبراهيم','Ibrahim','ولد']
+];
+const referenceLineage=[
+ ['سالم','Salem'],['علي','Ali'],['الحسن','El Hassen'],['الحسين','El Houssein'],
+ ['المختار','El Mokhtar'],['الشيخ','Cheikh'],['الشيخاني','Cheikhani'],['المصطفى','El Moustapha'],
+ ['الطالب','Taleb'],['يسلم','Yeslem'],['بوه','Bouh'],['الولي','El Wely'],
+ ['اطول عمرو','Etoul Oumrou'],['اجاي','Djay']
+];
+test('500+ distinct Mauritanian name references are checked through reviewed roster persistence',async()=>{
+ const pairs=referenceGivenNames.flatMap(([ar,fr,link])=>referenceLineage.flatMap(([endAr,endFr])=>{
+  const latinLink=link==='ولد'?'Ould':'Mint',reverseLink=link==='ولد'?'ولد':'منت';
+  const arabic=ar+' '+link+' '+endAr,latin=fr+' '+latinLink+' '+endFr;
+  return [
+   {source:arabic,ar:arabic,fr:latin},
+   {source:latin,ar:ar+' '+reverseLink+' '+endAr,fr:latin}
+  ];
+ }));
+ const variants=[
+  ['محمد ولد الشيخ الغزواني','ar','Mohamed Ould Cheikh El Ghazouani'],
+  ['El Moctar Ould Djay','fr','المختار ولد اجاي'],
+  ['MOHAMMED OULD SALEM','fr','محمد ولد سالم'],
+  ['Mohamed-El-Amine Ould El Hassen','fr','محمد الأمين ولد الحسن'],
+  ['Mariam، Mint Salem','fr','مريم منت سالم'],
+  ['Aicha Mint Moktar','fr','عائشة منت المختار'],
+  ['Mériem Mint El Weli','fr','مريم منت الولي'],
+  ['Fatima Mint Echeikh','fr','فاطمة منت الشيخ'],
+  ['Abdallah Ould Houssein','fr','عبد الله ولد الحسين'],
+  ['Yahia Ould Jayi','fr','يحيى ولد اجاي'],
+  ['عَبْداللَّه ولد علي','ar','Abdallahi Ould Ali'],
+  ['عبد ٱلله ولد الطالب','ar','Abdallahi Ould Taleb'],
+  ['محمد، ولد الحسن','ar','Mohamed Ould El Hassen'],
+  ['مريم بنت سالم‍','ar',''],
+  ['مريم بنت Неведомый','ar',''],
+  ['Mariem بنت علي','ar',''],
+  ['Aminata UnknownLineage','fr',''],
+  ['اسم غير معروف','ar','']
+ ];
+ for(const [source,direction,target] of variants){
+  pairs.push({source,ar:direction==='ar'?source:target,fr:direction==='fr'?source:target});
+ }
+ const count=pairs.length;
+ assert.ok(count>=500);
+ assert.equal(new Set(pairs.map(row=>row.source)).size,count);
+ const x=await harness();
+ try{
+  x.paste(pairs.map(row=>row.source));
+  await until(()=>x.q('[data-status]').textContent.includes(String(count)));
+  const {draft}=await x.w.NataijiImportStore.load(scope);
+  assert.equal(draft.rows.length,count);
+  assert.equal(new Set(draft.rows.map(row=>row.id)).size,count);
+  for(const [i,expected] of pairs.entries()){
+   const {source,ar,fr}=draft.rows[i];
+   assert.deepEqual({source,ar,fr},expected,expected.source);
+  }
+ }finally{x.close()}
+});

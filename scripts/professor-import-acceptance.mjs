@@ -81,6 +81,7 @@ try{
  const classes=cases.map(({id,mode})=>({id,name:'2AS '+id,levelCode:'2AS',managementMode:mode,students:[{id:id+'-existing',name:'تلميذ سابق',callNumber:1}]}));
  await api('/api/professor/profile','PUT',{profile:{schoolName:'Import QA',year:'2026-2027',onboardingComplete:true,classes,assignments:[]}});
  await api('/api/professor/classes/shared/share','POST',{});
+ const device=await context.newCDPSession(page);
  const image=await readFile(new URL('../public/nataiji-brand-mark.png',import.meta.url));
  for(const {id,size} of cases){
   const path='/api/professor/classes/'+id+'/roster';
@@ -115,8 +116,11 @@ try{
   await page.locator('#pv2ImportStudents').click();
   const doc=id==='shared'?{name:'class.pdf',mimeType:'application/pdf',buffer:rosterPdf()}:{name:'class.png',mimeType:'image/png',buffer:image};
   await importModal.locator(id==='individual'?'[data-camera]':'[data-file]').setInputFiles(doc);
+  if(size===500)await device.send('Emulation.setCPUThrottlingRate',{rate:4});
+  const reviewStart=performance.now();
   await importModal.locator('[data-read-smart]').click();
   await importModal.locator('[data-row]').first().waitFor();
+  const reviewMs=Math.round(performance.now()-reviewStart);
   assert.equal(await importModal.locator('[data-row]').count(),size);
   for(const [width,height] of layouts){
    await page.setViewportSize({width,height});
@@ -124,15 +128,36 @@ try{
     const body=modal.querySelector('.professor-modal-body'),save=modal.querySelector('[data-save]');
     const before=save.getBoundingClientRect().bottom;
     body.scrollTop=body.scrollHeight;
-    return {before,after:save.getBoundingClientRect().bottom,innerHeight};
+    const rect=save.getBoundingClientRect(),hit=document.elementFromPoint(rect.x+rect.width/2,rect.y+rect.height/2);
+    return {before,after:rect.bottom,innerHeight,tappable:save.contains(hit)};
    });
-   assert.ok(geometry.before>0&&geometry.after<=geometry.innerHeight&&Math.abs(geometry.before-geometry.after)<1,`Footer at ${width}×${height}`);
+   assert.ok(geometry.before>0&&geometry.after<=geometry.innerHeight&&geometry.tappable&&Math.abs(geometry.before-geometry.after)<1,`Footer at ${width}×${height}`);
+  }
+  if(size===500){
+   await page.setViewportSize({width:320,height:568});
+   const searchStart=performance.now();
+   await importModal.locator('[data-search]').fill('N-500');
+   await importModal.locator('[data-row]').first().waitFor();
+   assert.equal(await importModal.locator('[data-row]').count(),1);
+   const searchMs=Math.round(performance.now()-searchStart);
+   await importModal.locator('[data-search]').fill('');
+   assert.equal(await importModal.locator('[data-row]').count(),500);
+   assert.ok(reviewMs<=8000,`Review exceeded the 8 s throttled test budget: ${reviewMs} ms`);
+   assert.ok(searchMs<=2000,`Search exceeded the 2 s throttled test budget: ${searchMs} ms`);
+   console.log(`IMPORT PERFORMANCE: 500 rows, 320×568 viewport, 4× CPU slowdown, review ${reviewMs} ms, search ${searchMs} ms`);
   }
   await page.waitForFunction(()=>!!navigator.serviceWorker.controller);
   await context.setOffline(true);
   await page.evaluate(()=>window.dispatchEvent(new Event('offline')));
+  const saveStart=performance.now();
   await importModal.locator('[data-save]').evaluate(button=>{button.click();button.click()});
   await page.waitForFunction(()=>document.querySelector('[data-receipt]')?.textContent.includes('بانتظار المزامنة'));
+  if(size===500){
+   const saveMs=Math.round(performance.now()-saveStart);
+   assert.ok(saveMs<=6000,`Local save exceeded the 6 s throttled test budget: ${saveMs} ms`);
+   console.log(`IMPORT PERFORMANCE: local receipt ${saveMs} ms under 4× CPU slowdown`);
+   await device.send('Emulation.setCPUThrottlingRate',{rate:1});
+  }
   await importModal.locator('[data-done]').click();
   assert.equal(await page.locator('.prof-student-row').count(),size+1);
   await page.reload({waitUntil:'domcontentloaded'});
