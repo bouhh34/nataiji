@@ -46,9 +46,9 @@ async function record(stage,data={}){
  await fs.writeFile(path.join(evidence,'events.json'),JSON.stringify(events,null,2));
 }
 const until=async (work,label,ms=35000)=>{
- const deadline=Date.now()+ms;let last;
+ const started=Date.now(),deadline=started+ms;let last;
  while(Date.now()<deadline){
-  try{await recoverLauncher();const result=await work();if(result)return result}catch(error){last=error.message}
+  try{await recoverLauncher(Date.now()-started>5000);const result=await work();if(result)return result}catch(error){last=error.message}
   await wait(350);
  }
  throw Error(label+' timed out'+(last?' ('+last+')':''));
@@ -208,15 +208,24 @@ function enabledNodes(xml){
  return [...xml.matchAll(/<node\b[^>]*>/g)].map(match=>match[0]).filter(node=>
   /enabled="true"/.test(node)&&/bounds="\[\d+,\d+\]\[\d+,\d+\]"/.test(node));
 }
-let lastFocusProbe=0;
-async function recoverLauncher(){
+let lastFocusProbe=0,lastHierarchyProbe=0;
+async function recoverLauncher(stalled){
  if(Date.now()-lastFocusProbe<2000)return;
  lastFocusProbe=Date.now();
- const focus=shell('dumpsys','window','windows').split('\n').find(line=>line.includes('mCurrentFocus='));
- if(!focus||!/(not responding|Application Not Responding|AppErrorDialog)/i.test(focus)||!focus.includes('com.google.android.apps.nexuslauncher'))return;
- shell('uiautomator','dump','/sdcard/window.xml');
- const xml=shell('cat','/sdcard/window.xml');
- if(!/text="Pixel Launcher isn(?:'|&apos;)t responding"/.test(xml))return;
+ const focus=shell('dumpsys','window').split('\n').find(line=>line.includes('mCurrentFocus='))||'';
+ const launcherFocused=/not responding|AppErrorDialog/i.test(focus)&&focus.includes('com.google.android.apps.nexuslauncher');
+ if(!launcherFocused&&(!stalled||Date.now()-lastHierarchyProbe<9000))return;
+ lastHierarchyProbe=Date.now();
+ // On this emulator the ANR overlay can leave the app as mCurrentFocus.
+ // The hierarchy must identify Pixel Launcher before we can dismiss it.
+ const file='/sdcard/launcher-probe.xml';
+ let xml;
+ try{
+  shell('rm','-f',file);
+  shell('timeout','6','uiautomator','dump',file);
+  xml=shell('cat',file);
+ }catch{return}
+ if(!/text="Pixel Launcher isn(?:'|’|&apos;|&#39;)t responding"/.test(xml))return;
  const close=enabledNodes(xml).find(node=>/text="Close app"|resource-id="android:id\/aerr_close"/.test(node));
  if(!close)return;
  await capture('pixel-launcher-anr-'+events.length);
@@ -407,10 +416,13 @@ try{
  assert.equal(shell('settings','get','global','airplane_mode_on'),'1');
  shell('wm','dismiss-keyguard');
  await openScreen();await pageReady();
- const restored=await evaluate(`({
+ const restored=await until(async()=>{
+  const state=await evaluate(`({
   offline:window.__nataijiOfflineActive===true&&!navigator.onLine,
-  days:Math.floor((Date.now()-JSON.parse(localStorage.getItem('nataiji-offline-session-v1')).verifiedAt)/864e5)
- })`,true);
+  days:Math.floor((Date.now()-JSON.parse(localStorage.getItem('nataiji-offline-session-v1'))?.verifiedAt)/864e5)
+  })`,true);
+  return state?.offline&&state.days===30&&state;
+ },'candidate workspace restored on simulated day 30 in airplane mode',45000);
  assert.deepEqual(restored,{offline:true,days:30});
  assert.equal(await draftExam('old'),'12','candidate must retain the pre-upgrade draft');
  await click('[data-prof-nav="grades"]');
