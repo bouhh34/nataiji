@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
+import fs from 'node:fs/promises';
 
 const base=process.env.NATAIJI_TEST_URL;
 if(!base||!['127.0.0.1','localhost'].includes(new URL(base).hostname))throw Error('Use a disposable local deployment');
@@ -10,6 +11,26 @@ function device(){
   if(r.headers.get('set-cookie'))cookie=r.headers.get('set-cookie').split(';')[0];
   return {status:r.status,...await r.json()};
  };
+}
+const snapshotPath=process.env.NATAIJI_ACCEPTANCE_REPLAY;
+if(process.argv.includes('--restored')){
+ if(!snapshotPath)throw Error('Missing the isolated replay fixture');
+ const fixture=JSON.parse(await fs.readFile(snapshotPath,'utf8')),restored=device();
+ assert.equal((await restored('/api/auth/login','POST',{email:fixture.email,password:fixture.password})).status,200);
+ const replay=await restored('/api/pupils/position','POST',fixture.operation);
+ assert.equal(replay.replayed,true);
+ assert.deepEqual(replay.pupils.slice(0,3).map(row=>[row[7],row[5]]),fixture.firstCalls);
+ const state=(await restored('/api/state?classId=primary')).state;
+ assert.equal(state.marks[state.pupils.findIndex(row=>row[7]===fixture.markedId)][0],'11');
+ const professor=device();
+ assert.equal((await professor('/api/auth/login','POST',{email:fixture.professorEmail,password:fixture.password})).status,200);
+ const profReplay=await professor('/api/professor/classes/room/roster','PUT',fixture.professorOperation);
+ assert.equal(profReplay.replayed,true);
+ const profile=(await professor('/api/professor/profile')).profile;
+ assert.deepEqual(profile.classes[0].students.map(row=>[row.id,row.callNumber]),fixture.professorCalls);
+ assert.equal(profile.marks.math.second.terms['1'].exam,'0');
+ console.log('Restored PostgreSQL: both operation receipts survived the restart; call numbers and stable-grade links match.');
+ process.exit(0);
 }
 const a=device(),b=device(),password='Integrity-Test-9021',email='offline-'+crypto.randomUUID()+'@example.com';
 assert.equal((await a('/api/auth/register','POST',{name:'Test',email,password})).status,201);
@@ -89,6 +110,27 @@ const editAfter=await schoolPeer('/api/pupils/'+b2[7],'PUT',{classId:'primary',e
 assert.equal(editAfter.pupil[5],1);
 assert.equal((await schoolPeer('/api/pupils/'+key+'?classId=primary','DELETE')).pupils.length,2);
 assert.equal((await schoolPeer('/api/pupils','POST',input)).status,409);
+const newPupil=['NEW','اسم تجريبي','ذكر','','Fixture',1,'','auto-'+crypto.randomUUID()];
+const position={classId:'primary',operationId:crypto.randomUUID(),pupil:newPupil,expected:null,autoCall:false};
+const firstPosition=await school('/api/pupils/position','POST',position);
+assert.equal(firstPosition.status,200);
+assert.deepEqual(firstPosition.pupils.map(row=>[row[7],row[5]]),[[newPupil[7],1],[b2[7],2],[b1[7],3]]);
+assert.equal((await school('/api/marks','PUT',{classId:'primary',term:'الفصل الأول',marks:[['4'],['11'],['17']]})).status,200);
+const move={...position,operationId:crypto.randomUUID(),expected:firstPosition.pupils[0],pupil:newPupil.map((value,index)=>index===5?3:value)};
+const moved=await schoolPeer('/api/pupils/position','POST',move);
+assert.equal(moved.status,200);
+const firstCalls=moved.pupils.map(row=>[row[7],row[5]]);
+assert.deepEqual(firstCalls,[[b2[7],1],[b1[7],2],[newPupil[7],3]]);
+const replay=await school('/api/pupils/position','POST',position);
+assert.equal(replay.replayed,true);
+assert.deepEqual(replay.pupils.map(row=>[row[7],row[5]]),firstCalls);
+assert.equal((await school('/api/pupils/position','POST',{...position,pupil:[...newPupil.slice(0,5),2,...newPupil.slice(6)]})).status,409);
+const schoolState=(await school('/api/state?classId=primary')).state;
+assert.deepEqual(schoolState.marks.map(row=>row[0]),['11','17','4']);
+const professorOperation={operationId:crypto.randomUUID(),changes:[{student:card('replayed-after-restart','N-RESTART',1),expected:null,autoCall:false}]};
+assert.equal((await a(route,'PUT',professorOperation)).status,200);
+const professorCalls=(await a('/api/professor/profile')).profile.classes[0].students.map(row=>[row.id,row.callNumber]);
+if(snapshotPath)await fs.writeFile(snapshotPath,JSON.stringify({email:'school-'+email,professorEmail:email,password,operation:position,professorOperation,professorCalls,firstCalls,markedId:b2[7]}),{mode:0o600});
 for(const size of [25,50,100,500]){
  const students=Array.from({length:size},(_,i)=>({name:'محمد سالم',sourceName:'محمد سالم',nameFr:'',nns:`TEST-${size}-${i}`,clientKey:'auto-'+crypto.randomUUID()}));
  const upload={classId:'primary',students};

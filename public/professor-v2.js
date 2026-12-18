@@ -272,6 +272,7 @@ function applyLocalRoster(){
    const index=ordered.findIndex(row=>row.id===student.id),current=ordered[index];
    if(current&&expected&&expected.callNumber===student.callNumber)student={...student,callNumber:current.callNumber};
    if(current&&(JSON.stringify(current)===JSON.stringify(student)||!expected&&JSON.stringify(current)===JSON.stringify({...student,callNumber:current.callNumber})))continue;
+   if(current&&expected&&expected.callNumber===change.student.callNumber){ordered[index]=student;continue}
    if(index>=0)ordered.splice(index,1);
    const position=change.autoCall&&!current?ordered.length:Math.min(ordered.length,Math.max(0,student.callNumber-1));
    ordered.splice(position,0,student);

@@ -37,6 +37,7 @@ export function applyRosterChanges(students, changes) {
   }
   if(!same(current??null,expected))throw invalid('professor_roster_conflict');
   if(student.nns&&student.nns!==current?.nns&&ordered.some(row=>row.id!==student.id&&row.nns===student.nns))throw invalid('professor_duplicate_nns');
+  if(current&&unchangedPosition){ordered[index]=student;touched.add(student.id);continue}
   if(index>=0)ordered.splice(index,1);
   const position=change.autoCall&&!current?ordered.length:Math.min(ordered.length,Math.max(0,student.callNumber-1));
   ordered.splice(position,0,student);

@@ -54,6 +54,7 @@ jobs:
           PORT: '3227'
           DATABASE_URL: postgresql://postgres:guardrail_password@127.0.0.1:5432/nataiji_guardrails
           NATAIJI_TEST_URL: http://127.0.0.1:3227
+          NATAIJI_ACCEPTANCE_REPLAY: /tmp/nataiji-integrity-replay.json
         run: |
           npm start > /tmp/nataiji-integrity.log 2>&1 &
           for attempt in $(seq 1 40); do
@@ -64,4 +65,29 @@ jobs:
             sleep 1
           done
           cat /tmp/nataiji-integrity.log
+          exit 1
+
+      - name: Restore the disposable PostgreSQL backup and replay from a fresh server
+        env:
+          POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+          NODE_ENV: test
+          PORT: '3228'
+          DATABASE_URL: postgresql://postgres:guardrail_password@127.0.0.1:5432/nataiji_guardrails_restored
+          NATAIJI_TEST_URL: http://127.0.0.1:3228
+          NATAIJI_ACCEPTANCE_REPLAY: /tmp/nataiji-integrity-replay.json
+        run: |
+          backup="$(mktemp)"
+          trap 'rm -f "$backup" "$NATAIJI_ACCEPTANCE_REPLAY"' EXIT
+          docker exec "$POSTGRES_CONTAINER" pg_dump -U postgres -Fc nataiji_guardrails > "$backup"
+          docker exec "$POSTGRES_CONTAINER" createdb -U postgres nataiji_guardrails_restored
+          docker exec -i "$POSTGRES_CONTAINER" pg_restore --exit-on-error -U postgres -d nataiji_guardrails_restored < "$backup"
+          npm start > /tmp/nataiji-integrity-restored.log 2>&1 &
+          for attempt in $(seq 1 40); do
+            if curl --silent --fail "$NATAIJI_TEST_URL/health" >/dev/null; then
+              node scripts/offline-data-integrity-acceptance.mjs --restored
+              exit $?
+            fi
+            sleep 1
+          done
+          cat /tmp/nataiji-integrity-restored.log
           exit 1

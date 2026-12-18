@@ -1530,6 +1530,60 @@ app.delete('/api/pupils/:nns',auth,async(req,res)=>{
  finally{client.release()}
 });
 
+// Positional mutations from the durable school outbox. The legacy single-pupil
+// endpoints above retain their response contract for clients already installed.
+app.post('/api/pupils/position',auth,async(req,res)=>{
+ if(!pool)return res.status(503).json({error:'durable_storage_required'});
+ const {classId,operationId,pupil,expected,autoCall}=req.body||{},schoolId=req.user.schoolId;
+ const validRow=row=>Array.isArray(row)&&row.length>=8&&row.length<=9&&row.every((value,index)=>
+  index===5?value==null||Number.isInteger(Number(value)):value==null||typeof value==='string'&&value.length<=200);
+ if(typeof classId!=='string'||typeof operationId!=='string'||!operationId||operationId.length>512||
+    !validRow(pupil)||!pupil[7]||!String(pupil[1]||'').trim()||Number(pupil[5])<1||Number(pupil[5])>9999||
+    (expected===null?!/^auto-[0-9a-f-]{36}$/i.test(pupil[7]):!validRow(expected)||expected[7]!==pupil[7])){
+  return res.status(400).json({error:'invalid_pupil'});
+ }
+ const structure=await loadDurableSchoolStructure(schoolId),access=resolveTeacherMutationClass(req.user,structure,classId);
+ if(!access.ok||access.classId!==classId||!structure.classes.some(cls=>cls.id===classId)||
+    (req.user.role!=='admin'&&!new Set(req.user.permissions||[]).has('pupils')))return res.status(403).json({error:'forbidden'});
+ let guardian;
+ try{guardian=parsePupilGuardian(req.body.guardian)}catch(error){return res.status(error.status||400).json({error:error.message})}
+ const key=pupil[7],receiptKey='school-roster-operation:'+digest(JSON.stringify([schoolId,req.user.id,classId,operationId]));
+ const fingerprint=digest(JSON.stringify([pupil,expected,autoCall===true,guardian]));
+ const client=await pool.connect();
+ try{
+  await client.query('BEGIN');
+  await client.query('SELECT pg_advisory_xact_lock(hashtext($1))',[schoolId+':'+classId]);
+  const rows=(await client.query('SELECT nns,data FROM nataiji_pupils WHERE school_id=$1 AND class_id=$2 ORDER BY position,updated_at,nns FOR UPDATE',[schoolId,classId])).rows;
+  let pupils=pupilRows(rows);
+  const prior=(await client.query('SELECT value FROM kv_store WHERE key=$1',[receiptKey])).rows[0];
+  if(prior&&prior.value!==fingerprint)throw Object.assign(Error('pupil_operation_conflict'),{status:409});
+  if(!prior){
+   if((await removedPupilKeys(client,[removedSchoolPupilKey(schoolId,classId,key)])).size)throw Object.assign(Error('pupil_edit_conflict'),{status:409});
+   const model=row=>{
+    const data=Array.from(row);data[5]=null;
+    return {id:String(row[7]),nns:String(row[0]||''),callNumber:Number(row[5])||null,data};
+   };
+   const result=applyRosterChanges(pupils.map(model),[{student:model(pupil),expected:expected?model(expected):null,autoCall:autoCall===true}]);
+   if(expected)await backupPupil(client,schoolId,classId,key);
+   pupils=result.students.map(({data,callNumber})=>data.map((value,index)=>index===5?callNumber:value));
+   const order=pupils.map((data,position)=>({nns:data[7],position,data}));
+   await client.query(`INSERT INTO nataiji_pupils(school_id,class_id,nns,data,position)
+    SELECT $1,$2,o.nns,o.data,o.position FROM jsonb_to_recordset($3::jsonb) AS o(nns text,data jsonb,position integer)
+    ON CONFLICT(school_id,class_id,nns) DO UPDATE SET data=EXCLUDED.data,position=EXCLUDED.position,updated_at=now()
+    WHERE nataiji_pupils.data IS DISTINCT FROM EXCLUDED.data OR nataiji_pupils.position<>EXCLUDED.position`,[schoolId,classId,JSON.stringify(order)]);
+   await savePupilGuardian(client,{schoolId,classId,key,guardian});
+   await client.query('INSERT INTO nataiji_migrations(school_id,class_id,resource) VALUES($1,$2,$3) ON CONFLICT DO NOTHING',[schoolId,classId,'pupils']);
+   await client.query('INSERT INTO kv_store(key,value) VALUES($1,$2)',[receiptKey,fingerprint]);
+  }
+  await client.query('COMMIT');
+  return res.json({ok:true,verified:true,classId,pupilKey:key,pupils,operationId,replayed:Boolean(prior)});
+ }catch(error){
+  await client.query('ROLLBACK');
+  if(error.status)return res.status(error.status).json({error:error.message});
+  throw error;
+ }finally{client.release()}
+});
+
 async function overlayCanonicalMarks(full,schoolId){
  if(!pool)return full;
  for(const cls of full.classes||[]){
