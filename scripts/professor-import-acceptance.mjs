@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
+import {setTimeout as wait} from 'node:timers/promises';
 import {chromium} from 'playwright';
 
 const origin=process.env.NATAIJI_TEST_URL||'http://127.0.0.1:3222';
@@ -83,11 +84,12 @@ A-2;محمد سالم;M;2016-02-02`)});
  await tab.waitForFunction(()=>state.pupils.length===2&&state.marks[1]?.[0]==='17');
  assert.deepEqual(await tab.evaluate(projection),expected);
  await school.setOffline(false);await tab.evaluate(()=>window.dispatchEvent(new Event('online')));
- await tab.waitForFunction(async removed=>{
-  try{const {state}=await(await fetch('/api/state?classId=primary')).json();return state?.pupils.length===2&&state.pupils.every(row=>row[7]!==removed)}
-  catch{return false}
- },old[7]);
- const after=(await call('/api/state?classId=primary')).state;
+ let after;
+ for(let attempt=0;attempt<60;attempt++){
+  after=(await call('/api/state?classId=primary')).state;
+  if(after.pupils.length===2&&after.pupils.every(row=>row[7]!==old[7]))break;
+  await wait(500);
+ }
  assert.deepEqual({calls:after.pupils.map(pupil=>[pupil[7],pupil[5]]),marks:after.marks.map(row=>row[0])},expected);
  console.log('PASS school deletion: explicit call order, restart offline, and grades remapped by stable identity in the UI and server');
  console.log('PASS school CSV: local append, stable IDs after sync and grade unchanged');

@@ -1424,11 +1424,13 @@ app.post('/api/pupils/import',auth,async(req,res)=>{
    }
   }
   const rows=importedPupilRows(input,prior.rows.map(r=>r.data));
+  const retiredLegacyKeys=retryable?new Set():await removedPupilKeys(client,rows
+   .filter(row=>row[0]).map(row=>removedSchoolPupilKey(req.user.schoolId,classId,row[0])));
   const takenKeys=new Set(prior.rows.map(r=>String(r.nns||'')));
   let position=prior.rows.reduce((max,r)=>Math.max(max,Number(r.position)||0),-1)+1;
   for(let i=0;i<rows.length;i++){
    const row=rows[i];let key=clientKeys[i]||row[0]||('auto-'+crypto.randomUUID());
-   if(!retryable&&(await removedPupilKeys(client,[removedSchoolPupilKey(req.user.schoolId,classId,key)])).size)key='auto-'+crypto.randomUUID();
+   if(retiredLegacyKeys.has(removedSchoolPupilKey(req.user.schoolId,classId,key)))key='auto-'+crypto.randomUUID();
    if(takenKeys.has(key))throw Error('invalid_import');
    takenKeys.add(key);row[7]=key;
    await client.query('INSERT INTO nataiji_pupils(school_id,class_id,nns,data,position) VALUES($1,$2,$3,$4::jsonb,$5)',[req.user.schoolId,classId,key,JSON.stringify(row),position++]);
@@ -1473,9 +1475,11 @@ if(Number.isInteger(Number(pupil[5]))&&Number(pupil[5])>0){const duplicate=await
 app.delete('/api/pupils/:nns',auth,async(req,res)=>{
  if(!pool)return res.status(503).json({error:'durable_storage_required'});
  const schoolId=req.user.schoolId,st=await loadDurableSchoolStructure(schoolId);
- const resolved=resolveTeacherMutationClass(req.user,st,String(req.query.classId||'').trim());
+ const requestedClassId=String(req.query.classId||'').trim();
+ const resolved=resolveTeacherMutationClass(req.user,st,requestedClassId);
  if(!resolved.ok)return res.status(req.user.role==='teacher'?403:400).json({error:resolved.error});
  const classId=resolved.classId,key=String(req.params.nns);
+ if(requestedClassId&&classId!==requestedClassId)return res.status(403).json({error:'forbidden_class'});
  if(req.user.role!=='admin'&&!new Set(req.user.permissions||[]).has('pupils'))return res.status(403).json({error:'forbidden'});
  if(!classId||!st.classes?.some(cls=>cls.id===classId))return res.status(400).json({error:'invalid_class'});
  const client=await pool.connect();

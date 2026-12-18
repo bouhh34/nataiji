@@ -200,8 +200,8 @@ function pupilForm(i=null){
   if(p[8])row[8]=p[8];
   const method=i==null?'POST':'PUT',url=i==null?'/api/pupils':'/api/pupils/'+encodeURIComponent(oldKey);
   const payload={classId,pupil:row,...(i==null?{clientKey:key,autoCall:call===suggested}:{expected:clone(p)}),...(protectContact?{}:{guardian:{phone:number,consent:consent.checked}})};
-  if(schoolOffline()&&currentUser?.id){
-   try{queueSchoolPupil(method,url,payload);x.remove();enhance()}catch{msg.textContent='تعذر الحفظ على الجهاز / Stockage local indisponible'}
+  if(currentUser?.id&&(schoolOffline()||schoolPending().length)){
+   try{queueSchoolPupil(method,url,payload);x.remove();enhance();void window.nataijiSyncSchoolRoster()}catch{msg.textContent='تعذر الحفظ على الجهاز / Stockage local indisponible'}
    return;
   }
   btn.disabled=true;msg.textContent='جارٍ حفظ التلميذ ورقم ولي الأمر… / Enregistrement…';

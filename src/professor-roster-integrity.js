@@ -45,7 +45,7 @@ export function applyRosterChanges(students, changes) {
   if (autoCall && !current) {
    let callNumber = 1;
    while (calls.has(callNumber)) callNumber++;
-   student.callNumber = callNumber;
+   student={...student,callNumber};
   }
   if (student.callNumber !== current?.callNumber && calls.has(student.callNumber)) throw invalid('professor_duplicate_call');
   byId.set(student.id, student);
