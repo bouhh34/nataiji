@@ -108,3 +108,9 @@ test('tries the stable transcription model before newer general-purpose models o
  for(const payload of [{names:names.slice(0,2),...coverage},{names,...coverage,complete:false},{names,...coverage,unreadableCount:1},{names:[...names.slice(0,2),{text:'',uncertain:true}],...coverage}])await assert.rejects(recognize(payload),/vision_incomplete/);
  await assert.rejects(recognize({names}),/vision_invalid_result/);
  });
+
+test('rotated numbered roster instructions preserve homonyms and reject invented completion',async()=>{
+ const names=[{text:'اسم تجريبي',uncertain:true},{text:'Nom Test',uncertain:false},{text:'Nom Test',uncertain:false}];
+ const result=await recognizeStudentDocument(image,{env,fetchImpl:async(_url,options)=>{const prompt=JSON.parse(options.body).systemInstruction.parts[0].text;assert.match(prompt,/rotate sideways/);assert.match(prompt,/call numbers/);assert.match(prompt,/Never normalize/);return reply(names)}});
+ assert.deepEqual(result.names,names);
+});
