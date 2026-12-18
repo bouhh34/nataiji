@@ -284,7 +284,14 @@ test('500+ distinct Mauritanian name references are checked through reviewed ros
  try{
   x.paste(pairs.map(row=>row.source));
   await until(()=>x.q('[data-status]').textContent.includes(String(count)));
-  const {draft}=await x.w.NataijiImportStore.load(scope);
+  // The visible count is synchronous; IndexedDB commits asynchronously.
+  let draft;
+  for(let attempt=0;attempt<100;attempt++){
+   ({draft}=await x.w.NataijiImportStore.load(scope));
+   if(draft?.rows.length===count)break;
+   await tick();
+  }
+  assert.ok(draft,'The full draft must be committed to IndexedDB');
   assert.equal(draft.rows.length,count);
   assert.equal(new Set(draft.rows.map(row=>row.id)).size,count);
   for(const [i,expected] of pairs.entries()){
