@@ -84,7 +84,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        scenario: [release, print, import]
+        scenario: [release, print, import, import-repeat]
     runs-on: ubuntu-latest
     needs: acceptance-apks
     timeout-minutes: 30

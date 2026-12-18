@@ -20,7 +20,9 @@ const db=new pg.Pool({connectionString:process.env.DATABASE_URL});
 const email='android-'+crypto.randomUUID()+'@example.com',password='Android-Acceptance-9021';
 let server, activePort=3223, blockWrites=false, mutations=0, attempts=0;
 const scenario=process.env.NATAIJI_ANDROID_SCENARIO;
-const importOnly=scenario==='import', printOnly=scenario==='print';
+const smallDevice=scenario==='import-repeat';
+const importOnly=scenario==='import'||smallDevice, printOnly=scenario==='print';
+let acceptedLogins=0;
 const children=[];
 const proxy=http.createServer((incoming,outgoing)=>{
  if(/\/(?:grades|roster)(?:\?|$)/.test(incoming.url)&&incoming.method==='PUT'){
@@ -29,6 +31,7 @@ const proxy=http.createServer((incoming,outgoing)=>{
   mutations++;
  }
  const remote=http.request({hostname:'127.0.0.1',port:activePort,path:incoming.url,method:incoming.method,headers:incoming.headers},response=>{
+  if(incoming.method==='POST'&&incoming.url==='/api/auth/login'&&response.statusCode===200)acceptedLogins++;
   outgoing.writeHead(response.statusCode,response.headers);response.pipe(outgoing);
  });
  remote.on('error',()=>{if(!outgoing.headersSent)outgoing.writeHead(502);outgoing.end()});
@@ -45,7 +48,7 @@ async function record(stage,data={}){
 const until=async (work,label,ms=35000)=>{
  const deadline=Date.now()+ms;let last;
  while(Date.now()<deadline){
-  try{const result=await work();if(result)return result}catch(error){last=error.message}
+  try{await recoverLauncher();const result=await work();if(result)return result}catch(error){last=error.message}
   await wait(350);
  }
  throw Error(label+' timed out'+(last?' ('+last+')':''));
@@ -88,7 +91,8 @@ async function evaluate(expression,readOnly=false){
  if(reply.exceptionDetails)throw Error(reply.exceptionDetails.exception?.description||reply.exceptionDetails.text);
  return reply.result.value;
 }
-async function pageReady(){await until(()=>evaluate("Boolean(document.querySelector('#profSyncStatus'))",true),'professor screen',60000)}
+const professorVisible="!!document.querySelector('#profSyncStatus')?.getClientRects().length&&!document.querySelector('#auth2Form')?.getClientRects().length";
+async function pageReady(){await until(()=>evaluate(professorVisible,true),'professor screen',60000)}
 async function openScreen(){
  cdp?.close();cdp=null;
  const component=pkg+'/mr.nataiji.app.MainActivity';
@@ -136,53 +140,79 @@ async function api(p,method='GET',data){
  if(r.headers.get('set-cookie'))cookie=r.headers.get('set-cookie').split(';')[0];
  return {status:r.status,json:await r.json()};
 }
-const form=async()=>{
+async function form(){
+ const before=acceptedLogins;
  await fill('#auth2Form input[name="identifier"]',email);
  await fill('#auth2Form input[name="password"]',password);
- await click('#auth2Form .auth-submit',true);
-};
+ let scheduled=false;
+ await until(async()=>{
+  // A navigation can destroy the debugger context before click acknowledgement.
+  // Require the real login response plus the visible authenticated screen.
+  if(acceptedLogins>before)return evaluate(professorVisible,true);
+  if(!scheduled){
+   scheduled=await evaluate(`(()=>{
+    const button=document.querySelector('#auth2Form .auth-submit');
+    if(!button||button.disabled||!button.getClientRects().length)return false;
+    setTimeout(()=>button.click(),0);return true;
+   })()`);
+  }
+  return false;
+ },'authenticated WebView after login',60000);
+ await record('android-login-verified',{acceptedLogins});
+}
 const home=()=>shell('input','keyevent','KEYCODE_HOME');
 async function capture(name){await fs.writeFile(path.join(evidence,name+'.png'),adb('exec-out','screencap','-p'))}
 function tapNode(node){
  const bounds=/bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/.exec(node).slice(1).map(Number);
  shell('input','tap',String(Math.floor((bounds[0]+bounds[2])/2)),String(Math.floor((bounds[1]+bounds[3])/2)));
 }
+function enabledNodes(xml){
+ return [...xml.matchAll(/<node\b[^>]*>/g)].map(match=>match[0]).filter(node=>
+  /enabled="true"/.test(node)&&/bounds="\[\d+,\d+\]\[\d+,\d+\]"/.test(node));
+}
+let lastFocusProbe=0;
+async function recoverLauncher(){
+ if(Date.now()-lastFocusProbe<2000)return;
+ lastFocusProbe=Date.now();
+ const focus=shell('dumpsys','window','windows').split('\n').find(line=>line.includes('mCurrentFocus='));
+ if(!focus||!/(not responding|Application Not Responding|AppErrorDialog)/i.test(focus)||!focus.includes('com.google.android.apps.nexuslauncher'))return;
+ shell('uiautomator','dump','/sdcard/window.xml');
+ const xml=shell('cat','/sdcard/window.xml');
+ if(!/text="Pixel Launcher isn(?:'|&apos;)t responding"/.test(xml))return;
+ const close=enabledNodes(xml).find(node=>/text="Close app"|resource-id="android:id\/aerr_close"/.test(node));
+ if(!close)return;
+ await capture('pixel-launcher-anr-'+events.length);
+ tapNode(close);
+ await record('dismissed-unrelated-pixel-launcher-anr',{focus:focus.trim()});
+}
 async function tapSystem(pattern,label){
- const node=await until(async()=>{
+ const node=await until(()=>{
   shell('uiautomator','dump','/sdcard/window.xml');
-  const xml=shell('cat','/sdcard/window.xml');
-  const nodes=[...xml.matchAll(/<node\b[^>]*>/g)].map(m=>m[0]).filter(item=>/enabled="true"/.test(item)&&/bounds="\[\d+,\d+\]\[\d+,\d+\]"/.test(item));
-  // This unrelated system launcher can hang on loaded emulator runners.
-  // Clear its dialog only; any Nataiji or Print Spooler failure remains visible.
-  if(/text="Pixel Launcher isn(?:'|&apos;)t responding"/.test(xml)){
-   const launcher=nodes.find(item=>/text="Close app"/.test(item));
-   if(launcher){
-    await capture('pixel-launcher-anr');
-    tapNode(launcher);
-    await record('dismissed-unrelated-pixel-launcher-anr');
-   }
-   return false;
-  }
-  return nodes.find(item=>pattern.test(item));
+  return enabledNodes(shell('cat','/sdcard/window.xml')).find(item=>pattern.test(item));
  },label,60000);
  tapNode(node);
 }
-async function openImportRoster(){
+async function openImportRoster(showDialog=false){
  const nav=JSON.stringify('[data-prof-nav="students"]'),manage=JSON.stringify('[data-manage-class="a"]');
  await until(()=>evaluate(`(()=> {
-  if(document.querySelector('#pv2ImportStudents'))return true;
-  const next=document.querySelector(${manage})||document.querySelector(${nav});
+  const dialog=document.querySelector('.nataiji-student-import-modal');
+  if(${showDialog}&&dialog?.getClientRects().length)return true;
+  const open=document.querySelector('#pv2ImportStudents');
+  if(!${showDialog}&&open?.getClientRects().length)return true;
+  const next=open||document.querySelector(${manage})||document.querySelector(${nav});
   if(next?.getClientRects().length&&!next.disabled)next.click();
   return false;
- })()`,true),'open class a after the workspace has rendered',50000);
+ })()`,true),'open test class or import dialog after the workspace has rendered',50000);
 }
 async function runImport(){
  activePort=3224;
+ if(smallDevice){
+  shell('wm','size','720x1280');shell('wm','density','360');
+ }
  install('candidate');
  await openScreen();await form();await pageReady();
  await until(()=>evaluate('!!navigator.serviceWorker.controller'),'candidate Service Worker cache',60000);
- await openImportRoster();
- await click('#pv2ImportStudents');
+ await openImportRoster(true);
  await fill('[data-text]',Array.from({length:25},(_,i)=>'محمد سالم '+(i+1)).join('\n'));
  await click('[data-review]');
  await until(()=>evaluate("document.querySelectorAll('.nti-review-list [data-row]').length===25"),'25 pupil review');
@@ -193,8 +223,11 @@ async function runImport(){
   return {visible:after<=innerHeight&&after>0,stationary:Math.abs(after-before)<1,scrollable:body.scrollHeight>body.clientHeight};
  })()`);
  assert.deepEqual(footer,{visible:true,stationary:true,scrollable:true});
- await record('android-import-footer',{width:await evaluate('innerWidth'),height:await evaluate('innerHeight')});
- air(true);shell('svc','wifi','disable');adb('reverse','--remove','tcp:3222');
+ const viewport={width:await evaluate('innerWidth'),height:await evaluate('innerHeight')};
+ if(smallDevice)assert.ok(viewport.width<=360&&viewport.height<=600);
+ await record('android-import-footer',viewport);
+ blockWrites=true;
+ air(true);shell('svc','wifi','disable');adb('reverse','--remove','tcp:3222');proxy.closeAllConnections();
  await until(()=>evaluate('navigator.onLine===false'),'airplane mode detected before import save');
  await evaluate(`(() =>{const save=document.querySelector('[data-save]');save.click();save.click();return true})()`);
  await until(()=>evaluate("document.querySelector('[data-receipt]')?.textContent.includes('بانتظار المزامنة')"),'committed import receipt');
@@ -210,7 +243,7 @@ async function runImport(){
  const serverBefore=(await api('/api/professor/profile')).json.profile.classes.find(cls=>cls.id==='a').students;
  assert.equal(serverBefore.length,4);
  await record('android-import-survived-force-stop',{count:ids.length});
- await click('#pv2ImportStudents');
+ await openImportRoster(true);
  await until(()=>evaluate("document.querySelector('[data-receipt]')?.textContent.includes('بانتظار المزامنة')"),'restored import receipt');
  await db.query("UPDATE kv_store SET expires_at=now()-interval '1 day' WHERE key LIKE 'nataiji:session:%'");
  blockWrites=true;
@@ -223,7 +256,7 @@ async function runImport(){
  await record('android-import-reauthentication-required');
  await form();await pageReady();
  cookie='';assert.equal((await api('/api/auth/login','POST',{identifier:email,password})).status,200);
- await openImportRoster();await click('#pv2ImportStudents');
+ await openImportRoster(true);
  await until(()=>evaluate("document.querySelector('[data-receipt]')?.textContent.includes('تعذرت المزامنة')"),'import retry receipt',60000);
  blockWrites=false;
  await until(async()=>{
@@ -373,8 +406,7 @@ try{
  await record('service-worker-update-preserved-draft');
  air(true);shell('svc','wifi','disable');adb('reverse','--remove','tcp:3222');
  await until(()=>evaluate('navigator.onLine===false'),'candidate airplane mode');
- await click('[data-prof-nav="students"]');
- await click('[data-manage-class="a"]');
+ await openImportRoster();
  await click('#pv2AddStudent');
  await fill('#pv2StudentName','محمد سالم');
  await fill('#pv2StudentNameFr','Mohamed Salem');
