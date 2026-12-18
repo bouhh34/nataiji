@@ -42,7 +42,7 @@ async function harness({idb=new IDBFactory(),language='ar',available=true,initia
   Object.defineProperty(field,'files',{value:[{name:'handwriting.jpg',size:123,type:'image/jpeg'}]});
   await field.onchange({target:field});
  }
- function paste(rows){input('[data-text]',rows.join('\n'));q('[data-review]').click()}
+ function paste(rows){input('[data-text]',rows.join('\n'));assert.equal(q('[data-review]'),null);assert.ok(q('[data-row]'))}
  return {w,q,calls,select,paste,input,close:()=>w.close()};
 }
 test('Arabic and French file and camera paths require affirmative Gemini consent',async()=>{
@@ -58,7 +58,7 @@ test('Arabic and French file and camera paths require affirmative Gemini consent
   x.q('[data-read-smart]').click();
   await until(()=>x.q('[data-row]'));
   assert.equal(x.calls.filter(url=>url.endsWith('/recognize')).length,1);
-  assert.ok(x.q('[data-review]').hidden&&x.q('[data-source-field]').hidden);
+  assert.equal(x.q('[data-review]'),null);assert.ok(x.q('[data-source-field]').hidden);
   assert.equal(x.q('[data-phone]'),null);
   assert.ok(x.q('[data-hint]'));
   x.q('[data-edit]').click();
@@ -223,7 +223,7 @@ test('Mauritanian name fixtures support common variants without guessing mixed o
   x.q('[data-edit]').click();
   assert.equal(x.q(script==='ar'?'[data-fr]':'[data-ar]').value,suggestion,source);
   assert.equal(x.q(script==='ar'?'[data-ar]':'[data-fr]').value,source.replace(/\s+/g,' '),source);
-  x.q('[data-back]').click();
+  if(!x.q('[data-back]').hidden)x.q('[data-back]').click();
  }
  x.close();
 });
@@ -291,5 +291,18 @@ test('500+ distinct Mauritanian name references are checked through reviewed ros
    const {source,ar,fr}=draft.rows[i];
    assert.deepEqual({source,ar,fr},expected,expected.source);
   }
+ }finally{x.close()}
+});
+
+test('identical names remain distinct and ordered in the durable bulk import',async()=>{
+ const x=await harness();
+ try{
+  x.paste(['محمد سالم','Jean Dupont','محمد سالم','Jean Dupont']);
+  assert.equal(x.w.document.querySelectorAll('[data-row]').length,4);
+  x.q('[data-save]').click();
+  await until(()=>x.w.NataijiImportStore.operations('outbox:').length===1);
+  const rows=x.w.NataijiImportStore.operations('outbox:')[0].changes.map(c=>c.student);
+  assert.deepEqual(Array.from(rows,r=>r.sourceName),['محمد سالم','Jean Dupont','محمد سالم','Jean Dupont']);
+  assert.equal(new Set(rows.map(r=>r.id)).size,4);
  }finally{x.close()}
 });
