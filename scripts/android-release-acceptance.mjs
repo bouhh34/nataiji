@@ -100,8 +100,11 @@ async function deviceClient(){
   pending.clear();
  });
  return {close:()=>ws.close(),send:(method,params={})=>new Promise((resolve,reject)=>{
+  if(ws.readyState!==WebSocket.OPEN){reject(Error('WebView debugger closed'));return}
   const n=++id,timeout=setTimeout(()=>{pending.delete(n);reject(Error(method+' timed out'))},6000);
-  pending.set(n,{resolve,reject,timeout});ws.send(JSON.stringify({id:n,method,params}));
+  pending.set(n,{resolve,reject,timeout});
+  try{ws.send(JSON.stringify({id:n,method,params}))}
+  catch(error){clearTimeout(timeout);pending.delete(n);reject(error)}
  })};
 }
 async function evaluate(expression,replayable=false){
@@ -279,7 +282,7 @@ async function runImport(){
   return {visible:after<=innerHeight&&after>0,stationary:Math.abs(after-before)<1,scrollable:body.scrollHeight>body.clientHeight};
  })()`);
  assert.deepEqual(footer,{visible:true,stationary:true,scrollable:true});
- const viewport={width:await evaluate('innerWidth'),height:await evaluate('innerHeight')};
+ const viewport={width:await evaluate('innerWidth',true),height:await evaluate('innerHeight',true)};
  if(smallDevice)assert.ok(viewport.width<=360&&viewport.height<=600);
  await record('android-import-footer',viewport);
  blockWrites=true;
@@ -394,7 +397,14 @@ try{
  await openScreen();
  await form();await pageReady();
  await until(()=>evaluate('!!navigator.serviceWorker.controller',true),'baseline Service Worker cache',60000);
- const session=await cdp.send('Network.getCookies',{urls:[origin]});
+ const session=await until(async()=>{
+  try{return await cdp.send('Network.getCookies',{urls:[origin]})}
+  catch(error){
+   if(!/(timed out|disconnected|closed|context|Target)/i.test(error.message))throw error;
+   cdp.close();cdp=await deviceClient();
+   return false;
+  }
+ },'read baseline session cookie across WebView recreation');
  const token=session.cookies.find(entry=>entry.name==='nataiji_session').value;
  const draftExam=id=>readDraftExam(account.id,id);
  await openGrades('old');
@@ -447,13 +457,13 @@ try{
   void registration.update().catch(error=>console.warn('QA update request failed',error));
   return true;
  })`,true),'request candidate Service Worker update');
- await until(()=>evaluate("caches.keys().then(keys=>keys.includes('nataiji-shell-v237'))",true),'candidate Service Worker precache',80000);
+ await until(()=>evaluate("caches.keys().then(keys=>keys.includes('nataiji-shell-v238'))",true),'candidate Service Worker precache',80000);
  // Precache creation can precede activation. Use the same update control as users.
  await click('#nataijiUpdateNotice button.primary',true);
  await wait(500);
  cdp.close();
  cdp=await deviceClient();
- await until(()=>evaluate("Array.from(document.scripts).some(s=>s.src.includes('professor-v2.js?v=114'))",true),'updated WebView app shell',60000);
+ await until(()=>evaluate("Array.from(document.scripts).some(s=>s.src.includes('professor-v2.js?v=115'))",true),'updated WebView app shell',60000);
  assert.equal(await draftExam('old'),'12');
  const resumed=await until(()=>evaluate(`(() => {
   if(document.querySelector('#profSyncStatus')?.getClientRects().length)return 'professor';
@@ -476,7 +486,7 @@ try{
  await fill('#pv2StudentNns','N-ANDROID');
  await click('#pv2StudentSave');
  await until(()=>evaluate("document.querySelectorAll('.prof-student-row').length===5",true),'offline pupil list');
- const newId=await evaluate(`Object.entries(localStorage).filter(([key])=>key.startsWith('nataiji-professor-roster-v1:')).flatMap(([,value])=>JSON.parse(value).changes).find(change=>change.student.nns==='N-ANDROID').student.id`);
+ const newId=await until(()=>evaluate(`Array.from(document.querySelectorAll('.prof-student-row')).find(row=>row.dataset.search.includes('n-android'))?.querySelector('[data-edit-student]')?.dataset.editStudent`,true),'stable identity of the newly committed pupil');
  await click('[data-edit-student="'+newId+'"]');
  await fill('#pv2StudentNameFr','Mohamed Salem Android');
  await click('#pv2StudentSave');

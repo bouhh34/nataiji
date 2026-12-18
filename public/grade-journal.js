@@ -4,15 +4,32 @@
  class GradeJournal {
   constructor(storage,userId,indexedDB,onState){
    this.storage=storage;this.key='nataiji-grade-drafts-v1:'+String(userId);this.prefix=this.key+':row:';
-   this.rows=new Map();this.available=true;this.load();
+   this.rows=new Map();this.available=true;this.load();this.legacyReadable=this.available;
    this.onState=onState;
    if(indexedDB){
-    this.committing=true;
-    this.ready=this.openDurable(indexedDB).then(db=>{this.db=db;this.committing=false},()=>{
-     this.durableFailed=true;this.available=false;this.committing=false;
-    });
-    this.lastWrite=this.ready;
+    this.indexedDB=indexedDB;
+    this.restoreDurable();
    }
+  }
+  restoreDurable(){
+   this.committing=true;
+   this.ready=this.openDurable(this.indexedDB).then(db=>{
+    this.db=db;this.durableFailed=false;this.available=true;
+   },()=>{
+    this.durableFailed=true;this.available=false;
+   }).finally(()=>{
+    this.committing=false;this.onState?.();
+   });
+   this.lastWrite=this.ready;
+   return this.ready;
+  }
+  async retry(){
+   await this.settled();
+   if(this.available)return true;
+   if(!this.indexedDB)return false;
+   if(this.durableFailed)await this.restoreDurable();
+   else this.commitDurable();
+   return this.settled();
   }
   id(r){return JSON.stringify([String(r.assignmentId),Number(r.term),String(r.studentId)])}
   pair(r){return {test:String(r?.test??''),exam:String(r?.exam??'')}}
@@ -38,26 +55,33 @@
     this.rows=rows;
    }catch{this.available=false}
   }
-  async openDurable(indexedDB){
-   const db=await new Promise((resolve,reject)=>{
+  openDatabase(indexedDB){
+   return new Promise((resolve,reject)=>{
     const request=indexedDB.open('nataiji-professor-grade-drafts',1);
     request.onupgradeneeded=()=>request.result.createObjectStore('accounts');
-    request.onsuccess=()=>resolve(request.result);
+    request.onsuccess=()=>{
+     const db=request.result;
+     db.onversionchange=()=>{db.close();if(this.db===db)this.db=null};
+     resolve(db);
+    };
     request.onerror=()=>reject(request.error);
    });
-   db.onversionchange=()=>db.close();
+  }
+  async openDurable(indexedDB){
+   const db=await this.openDatabase(indexedDB);
    const legacy=[...this.rows.values()];
-   const rows=await new Promise((resolve,reject)=>{
+   let rows;
+   try{rows=await new Promise((resolve,reject)=>{
     const tx=db.transaction('accounts','readwrite',{durability:'strict'}),store=tx.objectStore('accounts');
     const request=store.get(this.key);
     request.onsuccess=()=>{
      if(request.result!==undefined)return;
-     if(!this.available){tx.abort();return}
+     if(!this.legacyReadable){tx.abort();return}
      store.put(legacy,this.key);
     };
     tx.oncomplete=()=>resolve(request.result??legacy);
     tx.onabort=()=>reject(tx.error);
-   });
+   })}catch(error){db.close();throw error}
    this.rows=new Map(rows.map(row=>[this.id(row),row]));
    this.available=true;
    this.mirror(rows);
@@ -81,11 +105,14 @@
    if(this.durableFailed)return false;
    const rows=this.snapshot();
    this.committing=true;
-   const commit=this.lastWrite.then(()=>new Promise((resolve,reject)=>{
+   const commit=this.lastWrite.then(async()=>{
+    if(!this.db)this.db=await this.openDatabase(this.indexedDB);
+    return new Promise((resolve,reject)=>{
     const tx=this.db.transaction('accounts','readwrite',{durability:'strict'});
     tx.objectStore('accounts').put(rows,this.key);
     tx.oncomplete=resolve;tx.onabort=()=>reject(tx.error);
-   })).then(()=>{this.available=true;this.mirror(rows)},()=>{this.available=false}).finally(()=>{
+    });
+   }).then(()=>{this.available=true;this.mirror(rows)},()=>{this.available=false}).finally(()=>{
     if(this.lastWrite===commit){this.committing=false;this.onState?.()}
    });
    this.lastWrite=commit;
@@ -109,6 +136,7 @@
    }catch{this.available=false;return false}
   }
   stage(context,studentId,expected,value,field){
+   if(this.indexedDB&&(this.durableFailed||!this.db&&this.committing))return false;
    this.load();
    const row={assignmentId:String(context.assignmentId),term:Number(context.term),studentId:String(studentId)},id=this.id(row),old=this.rows.get(id),base=old?.expected||this.pair(expected),next=this.pair(value);
    if(old&&field&&Object.hasOwn(next,field)){

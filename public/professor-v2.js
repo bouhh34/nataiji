@@ -237,6 +237,7 @@ function modal(title,body){
 }
 let gradeJournal=null,confirmedProfile=null,profileRevision='',syncError=null,syncRetry=0;
 let rosterFlush=null,rosterRetry=null,rosterError=null;
+let professorRosterRestoreFailed=false;
 function rosterPrefix(userId=professorUser?.id){return 'nataiji-professor-roster-v1:'+userId+':'}
 function pendingRoster(userId=professorUser?.id){
  if(!userId)return [];
@@ -332,7 +333,7 @@ async function reconcileQueuedRosterCalls(userId,operation,changed){
 }
 async function syncRoster(){
  if(rosterFlush)return rosterFlush;
- if(!professorUser||currentUser?.id!==professorUser.id||navigator.onLine===false||window.__nataijiOfflineActive)return false;
+ if(professorRosterRestoreFailed||!professorUser||currentUser?.id!==professorUser.id||navigator.onLine===false||window.__nataijiOfflineActive)return false;
  const userId=professorUser.id,operations=pendingRoster(userId);
  if(!operations.length)return true;
  const current=()=>professorUser?.id===userId&&currentUser?.id===userId;
@@ -398,6 +399,25 @@ async function syncRoster(){
  const result=await rosterFlush;
  if(result&&pendingRoster(userId).length&&current())return syncRoster();
  return result;
+}
+async function restoreProfessorRoster(user){
+ try{
+  await window.NataijiImportStore?.restore(rosterPrefix(user.id));
+  if(professorUser!==user||currentUser?.id!==user.id)return false;
+  professorRosterRestoreFailed=false;
+  return true;
+ }catch{
+  if(professorUser===user&&currentUser?.id===user.id)professorRosterRestoreFailed=true;
+  return false;
+ }
+}
+async function retryProfessorLocalStorage(){
+ const user=professorUser,journal=gradeJournal;
+ if(!user||!journal)return false;
+ const [gradeOk,rosterOk]=await Promise.all([journal.retry(),restoreProfessorRoster(user)]);
+ if(professorUser!==user||gradeJournal!==journal||currentUser?.id!==user.id)return false;
+ applyLocalRoster();overlayDrafts();renderCurrent();
+ return gradeOk&&rosterOk;
 }
 function draftPair(record){return {test:String(record?.tests?.[0]??''),exam:String(record?.exam??'')}}
 function overlayDrafts(){
@@ -469,11 +489,12 @@ async function saveProfile(message='',removal){
 function gradeStatus(text){const el=q('#pv2GradeFeedback');if(el)el.textContent=text}
 function hasProfessorGradeTarget(row){
  const assignment=profile.assignments.find(item=>item.id===row.assignmentId);
- return !assignment||!classById(assignment.classId)||classById(assignment.classId).students.some(student=>student.id===row.studentId);
+ return assignment&&classById(assignment.classId)?.students.some(student=>student.id===row.studentId);
 }
 function updateSyncStatus(){
  const gradeCount=gradeJournal?.rows.size||0, rosterCount=pendingRoster().length, count=gradeCount+rosterCount, unavailable=gradeJournal&&!gradeJournal.available;
- let text=rosterError?tr('تعديلات التلاميذ محفوظة على الجهاز وبانتظار المراجعة أو المزامنة.','Les modifications des élèves restent sur cet appareil en attente de vérification ou de synchronisation.'):unavailable?tr('تعذر حفظ المسودة على الجهاز؛ لا تغلق التطبيق قبل الحفظ على الخادم.','Brouillon local indisponible : gardez l’application ouverte jusqu’à l’enregistrement serveur.'):
+ const localRestoreError=professorRosterRestoreFailed||unavailable;
+ let text=professorRosterRestoreFailed?tr('تعذر استعادة تعديلات قائمة التلاميذ من الجهاز. أعد محاولة القراءة.','La liste locale en attente est inaccessible. Réessayez sa lecture.'):rosterError?tr('تعديلات التلاميذ محفوظة على الجهاز وبانتظار المراجعة أو المزامنة.','Les modifications des élèves restent sur cet appareil en attente de vérification ou de synchronisation.'):unavailable?tr('تعذر حفظ المسودة على الجهاز؛ لا تغلق التطبيق قبل الحفظ على الخادم.','Brouillon local indisponible : gardez l’application ouverte jusqu’à l’enregistrement serveur.'):
  syncError?.code==='professor_grade_conflict'?tr('توجد علامات مختلفة على جهاز آخر؛ راجعها قبل المزامنة.','Des notes diffèrent sur un autre appareil. Vérifiez avant de synchroniser.'):
  [401,403].includes(syncError?.status)?tr('انتهت الجلسة أو تغيّرت الصلاحيات؛ سجّل الدخول مجددًا لاستعادة مسودتك.','Session expirée ou droits modifiés : reconnectez-vous pour retrouver le brouillon.'):
  count?tr('محفوظ على الجهاز · '+count+' نتيجة بانتظار المزامنة','Enregistré sur cet appareil · '+count+' note(s) à synchroniser'):
@@ -481,13 +502,14 @@ function updateSyncStatus(){
  tr('✓ جميع التغييرات محفوظة على الخادم','✓ Toutes les modifications sont enregistrées sur le serveur');
  const banner=q('#profSyncStatus');if(banner){
   const offline=navigator.onLine===false||window.__nataijiOfflineActive;
-  banner.dataset.state=gradeJournal?.committing?'persisting':syncError||rosterError||unavailable?'error':count||offline?'pending':'saved';
+  banner.dataset.state=gradeJournal?.committing?'persisting':syncError||rosterError||localRestoreError?'error':count||offline?'pending':'saved';
   q('[data-sync-text]',banner).textContent=banner.dataset.state==='error'?text:
    gradeJournal?.committing?tr('جارٍ حفظ الدرجات على الجهاز…','Enregistrement des notes sur cet appareil…'):
    count?tr('محفوظ محليًا · '+count+' للمزامنة','Enregistré ici · '+count+' à synchroniser'):
    offline?tr('دون اتصال','Hors connexion'):tr('✓ محفوظ','✓ Enregistré');
   banner.title=text;
-  q('#profSyncRetry',banner).hidden=!count;
+  q('#profSyncRetry',banner).hidden=!count&&!localRestoreError;
+  q('#profSyncRetry',banner).textContent=localRestoreError?tr('إعادة المحاولة','Réessayer'):tr('مزامنة','Synchroniser');
   q('#profSyncReview',banner).hidden=!syncError&&!rosterError;
   q('#profSyncRetry',banner).disabled=!!gradeSaveInFlight;
  }
@@ -514,6 +536,7 @@ async function flushGradeAutosave(){
  if(gradeSaveTimer){clearTimeout(gradeSaveTimer);gradeSaveTimer=null}
  if(gradeSaveInFlight)return gradeSaveInFlight;
  gradeJournal?.load();
+ if(professorRosterRestoreFailed||gradeJournal?.durableFailed){updateSyncStatus();return false}
  if(!gradeJournal?.rows.size){gradeSavedRevision=gradeEditRevision;return true}
  if(navigator.onLine===false||window.__nataijiOfflineActive){updateSyncStatus();return false}
  const userId=professorUser?.id,journal=gradeJournal;
@@ -628,7 +651,10 @@ function topbar(title='',subtitle='',home=false){
  </header><section class="prof-sync-status" id="profSyncStatus" role="status" aria-live="polite"><span data-sync-text></span><div><button id="profSyncRetry" type="button" hidden>${tr('مزامنة','Synchroniser')}</button><button id="profSyncReview" type="button" hidden>${tr('مراجعة','Vérifier')}</button></div></section>`
 }
 function bindTop(el){
- updateSyncStatus();q('#profSyncRetry',el)?.addEventListener('click',()=>void syncRoster().then(()=>flushGradeAutosave()));q('#profSyncReview',el)?.addEventListener('click',()=>rosterError?void reviewRosterDraft():reviewGradeDrafts());
+ updateSyncStatus();q('#profSyncRetry',el)?.addEventListener('click',async()=>{
+  if((professorRosterRestoreFailed||!gradeJournal?.available)&&!await retryProfessorLocalStorage())return;
+  await syncRoster();await flushGradeAutosave();
+ });q('#profSyncReview',el)?.addEventListener('click',()=>rosterError?void reviewRosterDraft():reviewGradeDrafts());
  const menu=q('#profUtilityMenu',el),toggle=q('#profUtilityToggle',el);
  toggle?.addEventListener('click',()=>menu?.classList.toggle('open'));
  q('#profLang',el)?.addEventListener('click',async()=>{await flushGradeAutosave();toggleLanguage()});
@@ -1548,6 +1574,9 @@ function openGrades(id,term=1){
    <details class="prof-grade-tools"><summary>${tr('خيارات المادة','Options de la matière')}</summary><div><button id="pv2ArchiveAssignment">${tr('إزالة من موادي','Retirer de mes matières')}</button><button id="pv2OwnSubjectList">${tr('لائحة مادتي','Liste de ma matière')}</button><button id="pv2EditCoefficient">${tr('المعامل','Coefficient')} ×${coefficient}</button>${canManageRoster?`<button id="pv2AddStudentGrade">+ ${tr('إضافة تلميذ','Ajouter un élève')}</button>`:''}</div></details>${archivedAssignmentsPanel()}
   </section>${nav('grades')}</div>`;
  bindTop(el);bindNav(el);bindCollaborationActions(el);updateSyncStatus();
+ if(gradeJournal?.durableFailed||professorRosterRestoreFailed){
+  qa('.prof-grade-entry-list input,.prof-grade-entry-list button,#pv2SaveGrades',el).forEach(control=>control.disabled=true);
+ }
  q('#pv2BackGrade',el).onclick=async()=>{await flushGradeAutosave();renderClasses()};
  q('#pv2GradeClassSelect',el).onchange=async e=>{const value=e.target.value;await flushGradeAutosave();if(value==='__add_class__'){e.target.value=a.classId;openAssignment('','new',true);return}const next=assignmentsForClass(value)[0];if(next)openGrades(next.id,term);else renderGrades(value,term)};
  q('#pv2GradeSubjectSelect',el).onchange=async e=>{const value=e.target.value;await flushGradeAutosave();if(value==='__add_subject__'){e.target.value=a.id;openAssignment(a.classId,'existing');return}openGrades(value,term)};
@@ -1973,6 +2002,7 @@ async function renderProfessor(user,initialView='home'){
  if(professorUser?.id!==user.id){academicCatalog={version:'',levels:[]};profileRevision='';rosterError=null}
  const sameUser=professorUser?.id===user.id;
  professorUser=user;
+ if(!sameUser)professorRosterRestoreFailed=false;
  if(!sameUser||!gradeJournal)gradeJournal=new NataijiGradeJournal(localStorage,user.id,
   window.Capacitor?.getPlatform?.()==='android'?window.indexedDB:undefined,updateSyncStatus);
  syncError=null;syncProfessorLanguage();hideLegacy();
@@ -1989,7 +2019,7 @@ async function renderProfessor(user,initialView='home'){
   }catch{return false}
  }
  if(gradeJournal.ready||window.NataijiImportStore){
-  await Promise.all([gradeJournal.ready,window.NataijiImportStore?.restore(rosterPrefix(user.id)).catch(()=>{})]);
+  await Promise.all([gradeJournal.ready,restoreProfessorRoster(user)]);
   if(professorUser!==user||currentUser?.id!==user.id)return;
  }
  if(window.__nataijiOfflineActive&&offlineProfile())return;

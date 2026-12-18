@@ -47,3 +47,56 @@ test('Android retains an invalid legacy record for recovery without adopting an 
  assert.equal(await a.settled(),false);
  assert.equal(legacy.getItem(a.key),'broken');
 });
+
+test('a failed Android database open can recover committed drafts without using an empty mirror',async()=>{
+ const idb=new IDBFactory(),legacy=storage(),seed=new Journal(legacy,'a',idb);
+ await seed.ready;
+ seed.stage(c,'p',empty,{test:'0',exam:'ABSENT'});
+ assert.equal(await seed.settled(),true);
+ let attempts=0;
+ const interrupted={open(...args){
+  if(attempts++)return idb.open(...args);
+  const request={error:Error('temporary database error')};
+  queueMicrotask(()=>request.onerror());
+  return request;
+ }};
+ const reopened=new Journal(storage(),'a',interrupted);
+ assert.equal(await reopened.settled(),false);
+ assert.equal(reopened.stage(c,'p',empty,{test:'',exam:'12'}),false);
+ assert.equal(await reopened.retry(),true);
+ assert.equal(reopened.snapshot()[0].value.test,'0');
+ assert.equal(reopened.snapshot()[0].value.exam,'ABSENT');
+});
+
+test('drafts restored before the roster survive its failure and render when its IDs arrive',async()=>{
+ const idb=new IDBFactory(),seed=new Journal(storage(),'a',idb);
+ await seed.ready;
+ seed.stage(c,'p',empty,{test:'0',exam:'ABSENT'});
+ seed.stage(c,'q',empty,{test:'',exam:'14'});
+ await seed.settled();
+ const journal=new Journal(storage(),'a',idb);
+ await journal.ready;
+ const source=fs.readFileSync(new URL('../public/professor-v2.js',import.meta.url),'utf8');
+ let roster=[],fail=true;
+ const marks={},user={id:'a'};
+ const context=vm.createContext({
+  professorUser:user,currentUser:user,gradeJournal:journal,professorRosterRestoreFailed:false,
+  profile:{assignments:[{id:'math',classId:'room'}]},classById:()=>({students:roster}),
+  marksFor:()=>marks,ensureProfessorTerm:(mark,term)=>(mark.terms[term]??={tests:[''],exam:''}),
+  rosterPrefix:()=>'test-prefix',applyLocalRoster(){},renderCurrent(){},
+  window:{NataijiImportStore:{async restore(){if(fail)throw Error('temporary roster failure');roster=[{id:'p'},{id:'q'}]}}}
+ });
+ vm.runInContext(source.slice(source.indexOf('async function restoreProfessorRoster'),source.indexOf('async function reviewRosterDraft')),context);
+ context.overlayDrafts();
+ assert.deepEqual(Object.keys(marks),[]);
+ assert.equal(await context.restoreProfessorRoster(user),false);
+ assert.equal(vm.runInContext('professorRosterRestoreFailed',context),true);
+ assert.equal(journal.snapshot().length,2);
+ fail=false;
+ assert.equal(await context.retryProfessorLocalStorage(),true);
+ assert.equal(marks.p.terms[1].tests[0],'0');
+ assert.equal(marks.p.terms[1].exam,'ABSENT');
+ assert.equal(marks.q.terms[1].tests[0],'');
+ assert.equal(marks.q.terms[1].exam,'14');
+ assert.equal(journal.snapshot().length,2);
+});
