@@ -35,6 +35,24 @@ test('explicit deletion compacts the current call order and a replay preserves s
  assert.equal(applyRosterChanges(compact.students,[{student:{...list[0],name:'Edited on device two'},expected:list[0]}]).students[1].callNumber,2);
  assert.throws(()=>applyRosterChanges(compact.students,[{student:{...list[0],callNumber:7},expected:list[0]}]),/professor_roster_conflict/);
 });
+test('cached collective reports drop deleted pupils and rank surviving grades by stable ID',()=>{
+ const source=fs.readFileSync(new URL('../public/professor-v2.js',import.meta.url),'utf8');
+ const helper=source.slice(source.indexOf('function collectiveReportFromCache'),source.indexOf('async function renderResults'));
+ const context=vm.createContext({});
+ vm.runInContext(helper,context);
+ const third=pupil('third','C',3),second=pupil('second','B',2);
+ const students=[
+  {student:pupil('first','A',1),general:18,rank:1,officialReady:true,complete:true},
+  {student:second,general:12,rank:2,officialReady:true,complete:true},
+  {student:third,general:8,rank:3,officialReady:false,complete:false}
+ ];
+ const result=context.collectiveReportFromCache({students},[{...second,callNumber:1},{...third,callNumber:2}]);
+ assert.deepEqual(Array.from(result.students,s=>[s.student.id,s.student.callNumber,s.rank,s.general]),[['second',1,1,12],['third',2,2,8]]);
+ assert.equal(result.classAverage,10);
+ assert.equal(result.officialClassAverage,12);
+ assert.equal(result.totalStudents,2);
+ assert.equal(students[1].rank,2);
+});
 test('two open grade journals preserve different pupils and acknowledgments',()=>{
  const ctx=vm.createContext({structuredClone,crypto:globalThis.crypto});
  vm.runInContext(fs.readFileSync(new URL('../public/grade-journal.js',import.meta.url),'utf8'),ctx);

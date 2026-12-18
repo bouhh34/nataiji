@@ -265,6 +265,14 @@ try{
   if(id!=='large'){
    const survivorIds=server.filter(row=>row.id!==id+'-existing').sort((a,b)=>a.callNumber-b.callNumber).map(row=>row.id);
    await importModal.waitFor({state:'detached'});
+   if(id==='shared'){
+    await page.locator('[data-prof-nav="reports"]').click();
+    await page.locator('[data-report-section="collective"]').click();
+    await page.locator('#pv2ResultsClass').selectOption(id);
+    await page.locator('[data-results-term="3"]').click();
+    await page.waitForFunction(count=>Object.entries(localStorage).some(([key,value])=>
+     key.endsWith(':shared:3:collective')&&JSON.parse(value).students.length===count),size+1);
+   }
    await page.locator('[data-prof-nav="students"]').click();
    await page.locator('[data-manage-class="'+id+'"]').click();
    await context.setOffline(true);
@@ -278,6 +286,17 @@ try{
    await page.locator('[data-prof-nav="students"]').click();
    await page.locator('[data-manage-class="'+id+'"]').click();
    assert.deepEqual(await page.evaluate(visibleRoster),expected);
+   if(id==='shared'){
+    await page.locator('[data-prof-nav="reports"]').click();
+    await page.locator('[data-report-section="collective"]').click();
+    await page.locator('#pv2ResultsClass').selectOption(id);
+    await page.locator('[data-results-term="3"]').click();
+    await page.locator('#pv2ReportBulletins').click();
+    await page.locator('[data-report-student]').first().waitFor();
+    assert.equal(await page.locator('[data-report-student]').count(),size);
+    assert.equal(await page.locator('[data-report-student]').filter({hasText:'تلميذ سابق'}).count(),0);
+    console.log('PASS shared annual reports: cached report omits the pupil deleted offline');
+   }
    await context.setOffline(false);await page.evaluate(()=>window.dispatchEvent(new Event('online')));
    await page.waitForFunction(()=>document.querySelector('#profSyncStatus')?.dataset.state==='saved');
    assert.deepEqual((await roster(id)).map(row=>[row.id,row.callNumber]),expected);

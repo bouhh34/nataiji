@@ -1860,6 +1860,23 @@ function localProfessorReport(classId,term,own){
 function reportCacheKey(classId,term,mode){
  return 'nataiji-professor-report-v1:'+professorUser?.id+':'+classId+':'+term+':'+mode;
 }
+function collectiveReportFromCache(data,roster){
+ if(!data||!roster)return data;
+ const cached=new Map(data.students.map(row=>[row.student.id,row]));
+ const students=roster.flatMap((student,index)=>{
+  const row=cached.get(student.id);
+  return row?[{...row,student,position:index+1}]:[];
+ });
+ if(students.length===data.students.length)return {...data,students};
+ const ranked=students.filter(row=>Number.isFinite(row.general)).sort((a,b)=>b.general-a.general);
+ ranked.forEach((row,index)=>{
+  row.rank=index&&ranked[index-1].general===row.general?ranked[index-1].rank:index+1;
+ });
+ const official=ranked.filter(row=>row.officialReady);
+ const average=rows=>rows.length?rows.reduce((sum,row)=>sum+row.general,0)/rows.length:null;
+ return {...data,students,totalStudents:students.length,completeStudents:students.filter(row=>row.complete).length,
+  officialCompleteStudents:official.length,classAverage:average(ranked),officialClassAverage:average(official)};
+}
 async function renderResults(classId='',period=1,mode='collective'){
  const requestedPeriod=Number(period);
  period=requestedPeriod===4?3:[1,2,3].includes(requestedPeriod)?requestedPeriod:1;
@@ -1901,7 +1918,9 @@ async function renderResults(classId='',period=1,mode='collective'){
    if(mode==='collective')try{localStorage.setItem(key,JSON.stringify(data))}catch{}
   }catch(error){if(error.status&&error.status<500)throw error}
   if(!data){
-   data=mode==='collective'?JSON.parse(localStorage.getItem(key)||'null'):localProfessorReport(classId,term,own);
+   data=mode==='collective'?
+    collectiveReportFromCache(JSON.parse(localStorage.getItem(key)||'null'),classById(classId)?.students):
+    localProfessorReport(classId,term,own);
    if(!data)throw Error('report_offline');
    data={...data,localReport:true};
   }
