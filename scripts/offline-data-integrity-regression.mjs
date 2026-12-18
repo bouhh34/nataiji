@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
 import {test} from 'node:test';
-import {applyRosterChanges,retainLegacyRoster} from '../src/professor-roster-integrity.js';
+import {applyRosterChanges,removeAndRenumberProfessorPupil,retainLegacyRoster} from '../src/professor-roster-integrity.js';
 
 const pupil=(id,nns,callNumber)=>({id,name:'محمد سالم',nameFr:'Mohamed Salem',nns,callNumber,sex:'',birthDate:''});
 test('homonyms keep independent identities and retries are idempotent',()=>{
@@ -25,6 +25,15 @@ test('legacy snapshots retain existing rows, identity and assignments',()=>{
  const result=retainLegacyRoster(before,{classes:[{id:'room',students:[{...a,name:'قديم'}]}],assignments:[]});
  assert.deepEqual(result.classes[0].students,[a,b]);
  assert.deepEqual(result.assignments,[{id:'math'}]);
+});
+test('explicit deletion compacts the current call order and a replay preserves subsequent edits',()=>{
+ const list=[pupil('third','C',8),pupil('first','A',2),pupil('second','B',4),pupil('no-call','D',null)];
+ const compact=removeAndRenumberProfessorPupil(list,'second');
+ assert.deepEqual(compact.students.map(row=>[row.id,row.nns,row.callNumber]),[['first','A',1],['third','C',2],['no-call','D',3]]);
+ const reordered=applyRosterChanges(compact.students,[{student:{...compact.students[1],callNumber:7},expected:compact.students[1]}]).students;
+ assert.equal(removeAndRenumberProfessorPupil(reordered,'second').students,reordered);
+ assert.equal(applyRosterChanges(compact.students,[{student:{...list[0],name:'Edited on device two'},expected:list[0]}]).students[1].callNumber,2);
+ assert.throws(()=>applyRosterChanges(compact.students,[{student:{...list[0],callNumber:7},expected:list[0]}]),/professor_roster_conflict/);
 });
 test('two open grade journals preserve different pupils and acknowledgments',()=>{
  const ctx=vm.createContext({structuredClone,crypto:globalThis.crypto});

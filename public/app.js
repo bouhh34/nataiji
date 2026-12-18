@@ -421,6 +421,9 @@ async function runSchoolGradeFlush(contextFilter=null){
  if(window.nataijiSyncSchoolRoster&&!await window.nataijiSyncSchoolRoster())return false;
  for(const row of journal.snapshot()){
   if(row.account!==gradeAccount())continue;
+  const roster=row.classId===state.activeClassId?state.pupils:state.classData?.[row.classId]?.pupils;
+  if(Array.isArray(roster)&&!roster.some(pupil=>String(pupil[7]||pupil[0])===row.pupilKey))continue;
+
   if(contextFilter&&(row.classId!==String(contextFilter.classId)||row.term!==String(contextFilter.term)))continue;
   if(row.conflictValue!==undefined){showGradeConflict(row,row.conflictValue);return false}
   try{

@@ -26,8 +26,14 @@ export function applyRosterChanges(students, changes) {
  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
  const invalid = code => Object.assign(new Error(code), {status:409});
  const changed = [];
- for (const {student, expected, autoCall} of changes) {
+ for (const change of changes) {
+  let {student, expected}=change;
+  const {autoCall}=change;
   const current = byId.get(student.id);
+  if (current && expected && expected.callNumber===student.callNumber) {
+   expected={...expected,callNumber:current.callNumber};
+   student={...student,callNumber:current.callNumber};
+  }
   if (current && (same(current, student) || autoCall && !expected && same(current, {...student,callNumber:current.callNumber}))) {
    changed.push(current);
    continue;
@@ -36,7 +42,7 @@ export function applyRosterChanges(students, changes) {
   const others = [...byId.values()].filter(other => other.id !== student.id);
   if (student.nns && student.nns !== current?.nns && others.some(other => other.nns === student.nns)) throw invalid('professor_duplicate_nns');
   const calls = new Set(others.map(other => other.callNumber));
-  if (autoCall && !current && calls.has(student.callNumber)) {
+  if (autoCall && !current) {
    let callNumber = 1;
    while (calls.has(callNumber)) callNumber++;
    student.callNumber = callNumber;
@@ -47,6 +53,20 @@ export function applyRosterChanges(students, changes) {
  }
  if (byId.size > 800) throw invalid('professor_roster_capacity');
  return {students:[...byId.values()], changed};
+}
+
+export function removeAndRenumberProfessorPupil(students, studentId) {
+ const survivors=students.filter(student=>student.id!==studentId);
+ if(survivors.length===students.length)return {students,changed:[]};
+ const call=student=>student.callNumber??10000;
+ const changed=[];
+ const ranked=survivors.sort((a,b)=>call(a)-call(b)).map((student,index)=>{
+  if(student.callNumber===index+1)return student;
+  const updated={...student,callNumber:index+1};
+  changed.push(updated);
+  return updated;
+ });
+ return {students:ranked,changed};
 }
 
 export function requireExplicitRosterRemoval(previous, candidate, removal) {

@@ -5,6 +5,7 @@ import vm from 'node:vm';
 import crypto from 'node:crypto';
 import {JSDOM} from 'jsdom';
 import {PGlite} from '@electric-sql/pglite';
+import {nextFreeCall,removedSchoolPupilKey,removedPupilKeys,recordRemovedPupil} from '../src/pupil-roster-tools.js';
 import {parsePupilGuardian,backupPupil,savePupilGuardian} from '../src/pupil-guardian.js';
 
 const source=fs.readFileSync(new URL('../src/server.js',import.meta.url),'utf8');
@@ -21,7 +22,7 @@ test('teacher editor and real PostgreSQL transactions preserve pupil/contact ide
  `);
  const client={async query(sql,args){const r=await db.query(sql,args);return {...r,rowCount:r.rows.length||r.affectedRows||0}},release(){}};
  const pool={...client,connect:async()=>client},handlers={};
- const ctx={pool,crypto,structuredClone,parsePupilGuardian,backupPupil,savePupilGuardian,auth(){},
+ const ctx={pool,crypto,nextFreeCall,removedSchoolPupilKey,removedPupilKeys,recordRemovedPupil,structuredClone,parsePupilGuardian,backupPupil,savePupilGuardian,auth(){},
   app:{post:(path,...h)=>handlers.post=h.at(-1),put:(path,...h)=>handlers.put=h.at(-1)},
   loadDurableSchoolStructure:async()=>({classes:[{id:'c1'},{id:'c2'}]}),resolveTeacherMutationClass:(u,s,id)=>({ok:true,classId:id}),pupilRows:rows=>rows.map(r=>r.data)};
  const a=source.indexOf("app.post('/api/pupils',"),b=source.indexOf("app.delete('/api/pupils/:nns',",a);

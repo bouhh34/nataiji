@@ -7,6 +7,7 @@ on:
       - 'public/app-power-v1.js'
       - 'src/**'
       - 'scripts/data-loss-guardrails.mjs'
+      - 'scripts/offline-data-integrity-acceptance.mjs'
       - 'scripts/account-deletion-acceptance.mjs'
       - '.github/workflows/data-loss-guardrails.yml'
   workflow_dispatch:
@@ -47,3 +48,20 @@ jobs:
         env:
           DATABASE_URL: postgresql://postgres:guardrail_password@127.0.0.1:5432/nataiji_guardrails
         run: node scripts/account-deletion-acceptance.mjs
+      - name: Verify roster deletions, retries and concurrent devices
+        env:
+          NODE_ENV: test
+          PORT: '3227'
+          DATABASE_URL: postgresql://postgres:guardrail_password@127.0.0.1:5432/nataiji_guardrails
+          NATAIJI_TEST_URL: http://127.0.0.1:3227
+        run: |
+          npm start > /tmp/nataiji-integrity.log 2>&1 &
+          for attempt in $(seq 1 40); do
+            if curl --silent --fail "$NATAIJI_TEST_URL/health" >/dev/null; then
+              node scripts/offline-data-integrity-acceptance.mjs
+              exit $?
+            fi
+            sleep 1
+          done
+          cat /tmp/nataiji-integrity.log
+          exit 1

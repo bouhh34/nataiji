@@ -37,9 +37,33 @@ function projectSchoolPupil(state,pupil){
  const active=state.classData?.[state.activeClassId];
  if(active)active.pupils=clone(state.pupils);
 }
+const schoolPupilKey=pupil=>String(pupil[7]||pupil[0]);
+function projectSchoolRoster(state,classId,pupils){
+ const data=state.classData?.[classId],active=state.activeClassId===classId;
+ if(!data&&!active)return;
+ const previous=active?state.pupils:data.pupils;
+ const indexes=new Map(previous.map((pupil,index)=>[schoolPupilKey(pupil),index]));
+ const remap=matrix=>pupils.map(pupil=>matrix?.[indexes.get(schoolPupilKey(pupil))]||[]);
+ const terms=Object.fromEntries(Object.entries((active?state.marksByTerm:data.marksByTerm)||{}).map(([term,matrix])=>[term,remap(matrix)]));
+ if(active){
+  state.marks=remap(state.marks);state.marksByTerm=terms;state.pupils=clone(pupils);
+  if(state.term)terms[state.term]=clone(state.marks);
+ }
+ if(data){data.pupils=clone(pupils);data.marksByTerm=clone(terms)}
+}
+function applySchoolRosterOperation(state,operation){
+ const {classId,removePupilKey,pupil}=operation.payload;
+ if(removePupilKey){
+  const previous=state.activeClassId===classId?state.pupils:state.classData?.[classId]?.pupils;
+  if(!previous?.some(row=>schoolPupilKey(row)===removePupilKey))return;
+  const call=row=>Number(row[5])||10000;
+  const survivors=previous.filter(row=>schoolPupilKey(row)!==removePupilKey).sort((a,b)=>call(a)-call(b));
+  projectSchoolRoster(state,classId,survivors.map((row,index)=>{const next=Array.from(row);next[5]=index+1;return next}));
+ }else if(state.activeClassId===classId)for(const row of operation.pupils||[pupil])projectSchoolPupil(state,row);
+}
 window.nataijiApplySchoolRoster=state=>{
  if(!currentUser?.id||!state?.activeClassId)return;
- for(const operation of schoolPending())if(operation.payload.classId===state.activeClassId)for(const pupil of operation.pupils||[operation.payload.pupil])projectSchoolPupil(state,pupil);
+ for(const operation of schoolPending())applySchoolRosterOperation(state,operation);
 };
 let schoolRosterFlush=null,schoolRosterRetry=null;
 window.nataijiSyncSchoolRoster=async()=>{
@@ -57,25 +81,37 @@ window.nataijiSyncSchoolRoster=async()=>{
     const r=await api(url,{method,body:JSON.stringify({...payload,compact:true})});
     if(rosterScope()!==scope)return false;
     if(!r?.ok||!r.verified||r.classId!==payload.classId)throw Error('pupil_save_failed');
-    const verified=pupils?r.pupils:[r.pupil];
-    if(pupils){
+    const removal=payload.removePupilKey;
+    const verified=pupils||removal?r.pupils:[r.pupil];
+    if(removal){
+     const ids=new Set(verified?.map(schoolPupilKey));
+     if(r.pupilKey!==removal||!Array.isArray(verified)||ids.size!==verified.length||ids.has(removal))throw Error('pupil_delete_verification_failed');
+    }else if(pupils){
      const ids=new Set(verified?.map(row=>row[7]));
      if(r.imported!==pupils.length||ids.size!==pupils.length||pupils.some(row=>!ids.has(row[7])))throw Error('pupil_import_verification_failed');
-    }else if(r.pupilKey!==payload.pupil[7]||JSON.stringify(r.pupil)!==JSON.stringify(payload.pupil))throw Error('pupil_save_failed');
+    }else{
+     const expected=clone(payload.pupil);
+     if(payload.autoCall||payload.expected?.[5]===expected[5])expected[5]=r.pupil?.[5];
+     if(r.pupilKey!==expected[7]||JSON.stringify(r.pupil)!==JSON.stringify(expected))throw Error('pupil_save_failed');
+    }
 
     const s=S();
-    if(s?.activeClassId===payload.classId){
-     for(const row of verified)projectSchoolPupil(s,row);
-     localStorage.setItem('nataiji-data',JSON.stringify(s));
-    }
-    if(operation.scope)await window.NataijiImportStore.acknowledge(operation,'synced');
+    if(s&&removal)projectSchoolRoster(s,payload.classId,verified);
+    else if(s?.activeClassId===payload.classId)for(const row of verified)projectSchoolPupil(s,row);
+    if(s)localStorage.setItem('nataiji-data',JSON.stringify(s));
+    if(operation.scope||operation.durable)await window.NataijiImportStore.acknowledge(operation,'synced');
     else localStorage.removeItem(key);
+    if(s){
+     window.nataijiApplySchoolRoster(s);
+     localStorage.setItem('nataiji-data',JSON.stringify(s));
+     if(removal&&s.activeClassId===payload.classId)render();
+    }
    }
    return true;
   }catch(error){
    if(rosterScope()===scope){
     if(processing?.scope)await window.NataijiImportStore.acknowledge(processing,'failed').catch(()=>{});
-    if(error.status===401&&processing?.scope&&rosterScope()===scope)window.dispatchEvent(new Event('nataiji-import-session-expired'));
+    if(error.status===401&&rosterScope()===scope)window.dispatchEvent(new Event('nataiji-import-session-expired'));
     const indicator=q('#saveState');if(indicator)indicator.textContent='تعديلات التلاميذ محفوظة محليًا وبانتظار المزامنة / Élèves à synchroniser';
     if(!error.status||error.status>=500||error.status===429){clearTimeout(schoolRosterRetry);schoolRosterRetry=setTimeout(()=>void window.nataijiSyncSchoolRoster().then(ok=>{if(ok)window.nataijiFlushSchoolGrades?.()}),7000)}
    }
@@ -88,11 +124,26 @@ window.nataijiSyncSchoolRoster=async()=>{
 };
 function queueSchoolPupil(method,url,payload,pupils){
  const key=schoolRosterPrefix(rosterScope())+crypto.randomUUID();
- localStorage.setItem(key,JSON.stringify({method,url,payload,pupils,at:Date.now()}));
- for(const row of pupils||[payload.pupil])projectSchoolPupil(S(),row);
+ const operation={method,url,payload,pupils,at:Math.max(Date.now(),(schoolPending().at(-1)?.at||0)+1)};
+ localStorage.setItem(key,JSON.stringify(operation));
+ applySchoolRosterOperation(S(),operation);
  render();
  const indicator=q('#saveState');if(indicator)indicator.textContent='محفوظ على الجهاز · ينتظر المزامنة / Enregistré sur cet appareil';
 }
+window.nataijiQueueSchoolPupilRemoval=async(classId,key)=>{
+ if(!canEdit()||!currentUser?.id||!classId||!key)throw Error('forbidden');
+ const scope=rosterScope();
+ const operation={
+  key:schoolRosterPrefix(scope)+crypto.randomUUID(),
+  method:'DELETE',url:'/api/pupils/'+encodeURIComponent(key)+'?classId='+encodeURIComponent(classId),
+  payload:{classId,removePupilKey:key},at:Math.max(Date.now(),(schoolPending().at(-1)?.at||0)+1)
+ };
+ await window.NataijiImportStore.enqueue(operation);
+ if(rosterScope()!==scope)return;
+ applySchoolRosterOperation(S(),operation);
+ render();
+ void window.nataijiSyncSchoolRoster().then(ok=>{if(ok)window.nataijiFlushSchoolGrades?.()});
+};
 function pupilForm(i=null){
  if(!canEdit())return;
  const s=S(),p=i==null?['','','','','',null]:s.pupils[i];if(!p)return;
@@ -148,7 +199,7 @@ function pupilForm(i=null){
   const row=[nns,av,x.querySelector('#bi-sex').value,x.querySelector('#bi-dob').value,fv,call,p[6]??'',key];
   if(p[8])row[8]=p[8];
   const method=i==null?'POST':'PUT',url=i==null?'/api/pupils':'/api/pupils/'+encodeURIComponent(oldKey);
-  const payload={classId,pupil:row,...(i==null?{clientKey:key}:{expected:clone(p)}),...(protectContact?{}:{guardian:{phone:number,consent:consent.checked}})};
+  const payload={classId,pupil:row,...(i==null?{clientKey:key,autoCall:call===suggested}:{expected:clone(p)}),...(protectContact?{}:{guardian:{phone:number,consent:consent.checked}})};
   if(schoolOffline()&&currentUser?.id){
    try{queueSchoolPupil(method,url,payload);x.remove();enhance()}catch{msg.textContent='تعذر الحفظ على الجهاز / Stockage local indisponible'}
    return;
@@ -157,7 +208,7 @@ function pupilForm(i=null){
   try{
    const r=await api(url,{method,body:JSON.stringify(payload)});
    if(!r?.ok)throw Error('pupil_save_failed');
-   if(Array.isArray(r.pupils))s.pupils=clone(r.pupils);else if(r.verified&&r.pupilKey===key)projectSchoolPupil(s,r.pupil);else throw Error('pupil_save_failed');
+   if(Array.isArray(r.pupils))projectSchoolRoster(s,classId,r.pupils);else if(r.verified&&r.pupilKey===key)projectSchoolPupil(s,r.pupil);else throw Error('pupil_save_failed');
    if(s.classData){const d=s.classData[classId]||(s.classData[classId]={pupils:[],subjects:[],marksByTerm:{}});d.pupils=clone(s.pupils)}
    // A local-storage quota failure must not invite a duplicate server save.
    try{localStorage.setItem('nataiji-data',JSON.stringify(s))}catch{}

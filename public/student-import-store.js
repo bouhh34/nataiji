@@ -37,6 +37,11 @@ async function restore(prefix){
  for(const row of rows)if(!pending.has(row.key))pending.set(row.key,row);
 }
 function operations(prefix){return [...pending.values()].filter(row=>row.key.startsWith(prefix))}
+async function enqueue(operation){
+ const record={...operation,durable:true};
+ await put(operationKey(record.key),record);
+ pending.set(record.key,record);
+}
 // Keep the import atomic on device, with independently retryable server writes.
 const batchSize=50;
 function split(scope,operation){
@@ -84,6 +89,13 @@ async function commit(scope,operation,remainder){
  return receipt;
 }
 async function acknowledge(operation,state){
+ if(operation.durable){
+  if(state==='synced'){
+   await transaction('readwrite',store=>store.delete(operationKey(operation.key)));
+   pending.delete(operation.key);
+  }
+  return;
+ }
  if(!operation.scope)return;
  const {key,scope,count,batchKey=key}=operation;
  await transaction('readwrite',store=>{
@@ -107,6 +119,6 @@ async function acknowledge(operation,state){
 window.NataijiImportStore={
  load:async scope=>({draft:await get(draftKey(scope)),receipt:await get(receiptKey(scope))}),
  saveDraft:(scope,draft)=>put(draftKey(scope),draft),
- commit,restore,operations,acknowledge
+ commit,restore,operations,enqueue,acknowledge
 };
 })();

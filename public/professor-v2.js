@@ -251,6 +251,13 @@ function applyLocalRoster(){
  for(const operation of pendingRoster()){
   const cls=classById(operation.classId);
   if(!cls)continue;
+  if(operation.removeStudentId){
+   const survivors=cls.students.filter(student=>student.id!==operation.removeStudentId);
+   if(survivors.length!==cls.students.length)cls.students=survivors
+    .sort((a,b)=>(a.callNumber??10000)-(b.callNumber??10000))
+    .map((student,index)=>({...student,callNumber:index+1}));
+   continue;
+  }
   const students=new Map(cls.students.map(student=>[student.id,student]));
   for(const change of operation.changes)students.set(change.student.id,change.student);
   cls.students=[...students.values()];
@@ -267,6 +274,15 @@ function enqueueRoster(classId,changes,contacts=[]){
  applyLocalRoster();
  updateSyncStatus();
  void syncRoster();
+}
+async function enqueueProfessorRemoval(classId,removeStudentId){
+ const userId=professorUser.id,key=rosterPrefix()+uid();
+ const previous=pendingRoster().at(-1)?.createdAt||0;
+ await window.NataijiImportStore.enqueue({key,classId,removeStudentId,changes:[],createdAt:Math.max(Date.now(),previous+1)});
+ if(professorUser?.id!==userId||currentUser?.id!==userId)return false;
+ applyLocalRoster();updateSyncStatus();
+ void syncRoster().then(()=>flushGradeAutosave());
+ return true;
 }
 function rebaseRosterCall(changes,requested,saved){
  const fields=['id','name','nameFr','nns','birthDate','sex'];
@@ -307,23 +323,30 @@ async function syncRoster(){
    rosterError=null;
    for(const entry of operations){
     if(!current())return false;
-    const stored=entry.scope?null:localStorage.getItem(entry.key);
-    if(!stored&&!entry.scope)continue;
-    const operation=entry.scope?entry:{key:entry.key,...JSON.parse(stored)};
+    const inDatabase=entry.scope||entry.durable;
+    const stored=inDatabase?null:localStorage.getItem(entry.key);
+    if(!stored&&!inDatabase)continue;
+    const operation=inDatabase?entry:{key:entry.key,...JSON.parse(stored)};
     processing=operation;
     const classId=operation.classId;
-    const r=await api('/api/professor/classes/'+encodeURIComponent(classId)+'/roster',{method:'PUT',body:JSON.stringify({changes:operation.changes})});
+    const {removeStudentId}=operation;
+    const r=await api('/api/professor/classes/'+encodeURIComponent(classId)+'/roster',{method:'PUT',body:JSON.stringify({changes:operation.changes,removeStudentId})});
     if(!current())return false;
     const ids=new Set(r.studentIds),changed=new Map((r.changed||[]).map(student=>[student.id,student]));
     if(!r.ok||r.classId!==classId||r.count!==ids.size||r.studentIds?.length!==ids.size||operation.changes.some(({student})=>!ids.has(student.id)||!changed.has(student.id)))throw Error('professor_roster_verification_failed');
+    if(removeStudentId&&(r.removedStudentId!==removeStudentId||ids.has(removeStudentId)))throw Error('professor_roster_verification_failed');
     const confirmed=confirmedProfile?.classes.find(c=>c.id===classId);
     const authoritative=new Map((confirmed?.students||[]).map(student=>[student.id,student]));
+    if(removeStudentId)authoritative.delete(removeStudentId);
     for(const [id,student] of changed)authoritative.set(id,student);
     if(!confirmed||authoritative.size!==ids.size||[...ids].some(id=>!authoritative.has(id))||!profileRevision||r.previousRevision!==profileRevision){
      await refreshProfile(false);
      if(!current())return false;
     }else{
      confirmed.students=r.studentIds.map(id=>authoritative.get(id));
+     if(removeStudentId)for(const assignment of confirmedProfile.assignments){
+      if(assignment.classId===classId)delete confirmedProfile.marks[assignment.id]?.[removeStudentId];
+     }
      profileRevision=r.revision;
      cacheVerifiedProfessorProfile();
     }
@@ -332,7 +355,7 @@ async function syncRoster(){
      await api('/api/family/contacts',{method:'PUT',body:JSON.stringify({classId,...contact,consent:true})});
      if(!current())return false;
     }
-    if(operation.scope)await window.NataijiImportStore.acknowledge(operation,'synced');
+    if(inDatabase)await window.NataijiImportStore.acknowledge(operation,'synced');
     else localStorage.removeItem(operation.key);
     if(!current())return false;
     const cls=classById(classId),saved=confirmedProfile?.classes.find(c=>c.id===classId);
@@ -371,7 +394,7 @@ async function reviewRosterDraft(){
  const m=modal(tr('تعديلات التلاميذ المعلقة','Modifications élèves en attente'),`<p class="professor-msg" role="status"></p><div data-roster-review></div><button type="button" id="profRosterExport">${tr('تصدير نسخة','Exporter une copie')}</button>`);
  q('#profRosterExport',m.wrap).onclick=exportProfessorBackup;
  const status=q('.professor-msg',m.wrap);
- if(operation.scope||selected.error?.code!=='professor_roster_conflict'){
+ if(operation.scope||operation.removeStudentId||selected.error?.code!=='professor_roster_conflict'){
   status.textContent=tr('تعذرت المزامنة. صدّر نسخة واضغط مزامنة لإعادة المحاولة.','La synchronisation a échoué. Exportez une copie, puis réessayez.');
   return;
  }
@@ -423,6 +446,10 @@ async function saveProfile(message='',removal){
  overlayDrafts();links=r.classLinks||links||{};cacheVerifiedProfessorProfile();if(message)toast(message);return r
 }
 function gradeStatus(text){const el=q('#pv2GradeFeedback');if(el)el.textContent=text}
+function hasProfessorGradeTarget(row){
+ const assignment=profile.assignments.find(item=>item.id===row.assignmentId);
+ return !assignment||!classById(assignment.classId)||classById(assignment.classId).students.some(student=>student.id===row.studentId);
+}
 function updateSyncStatus(){
  const gradeCount=gradeJournal?.rows.size||0, rosterCount=pendingRoster().length, count=gradeCount+rosterCount, unavailable=gradeJournal&&!gradeJournal.available;
  let text=rosterError?tr('تعديلات التلاميذ محفوظة على الجهاز وبانتظار المراجعة أو المزامنة.','Les modifications des élèves restent sur cet appareil en attente de vérification ou de synchronisation.'):unavailable?tr('تعذر حفظ المسودة على الجهاز؛ لا تغلق التطبيق قبل الحفظ على الخادم.','Brouillon local indisponible : gardez l’application ouverte jusqu’à l’enregistrement serveur.'):
@@ -476,7 +503,7 @@ async function flushGradeAutosave(){
    while(journal.snapshot().length){
     if(journal.ready&&!await journal.settled())throw Error('grade_draft_not_committed');
     if(professorUser?.id!==userId||currentUser?.id!==userId||gradeJournal!==journal)throw Object.assign(Error('save_account_changed'),{status:403});
-    const snapshot=journal.snapshot();if(!snapshot.length)break;
+    const snapshot=journal.snapshot().filter(hasProfessorGradeTarget);if(!snapshot.length)break;
     const first=snapshot[0],batch=snapshot.filter(r=>r.assignmentId===first.assignmentId&&r.term===first.term).slice(0,50);
     const r=await api('/api/professor/assignments/'+encodeURIComponent(first.assignmentId)+'/grades',{method:'PUT',body:JSON.stringify({term:first.term,compact:true,rows:batch.map(row=>({studentId:row.studentId,...row.value,expected:row.expected}))})});
     if(!r?.ok||r.verified!==true||r.assignmentId!==first.assignmentId||r.rowCount!==batch.length)throw Error('professor_grade_verification_failed');
@@ -1162,7 +1189,7 @@ async function shareClass(localClassId){
  try{const r=await api('/api/professor/classes/'+encodeURIComponent(localClassId)+'/share',{method:'POST',body:'{}'});profile=normalize(r.profile||profile);await refreshProfile();const code=r.code||linkFor(localClassId)?.joinCode||'';q('.professor-modal-body',m.wrap).innerHTML=`<div class="prof-share-success"><span>🔗</span><h3>${esc(profClass(cls.name))}</h3><p>${tr('أرسل هذا الرمز لكل أستاذ يدرّس نفس القسم. سيظهر لهم نفس التلاميذ، وتُجمع نتائج موادهم تلقائيًا في لائحة واحدة، مع بقاء درجات كل أستاذ مستقلة.','Envoyez ce code à chaque professeur de la même classe. Ils verront les mêmes élèves et les résultats de leurs matières seront regroupés automatiquement dans une seule liste, tout en gardant les notes de chacun indépendantes.')}</p><div class="prof-class-code" dir="ltr">${esc(code)}</div><button class="primary" id="pv2CopyCode">${tr('نسخ الرمز','Copier le code')}</button><small>${professorCount(Number(r.memberCount||1))}</small></div>`;q('#pv2CopyCode',m.wrap).onclick=async()=>{try{await navigator.clipboard.writeText(code);toast(tr('تم نسخ الرمز','Code copié'))}catch{toast(code)}};renderCurrent()}catch{q('.professor-modal-body',m.wrap).innerHTML=`<p class="professor-msg">${tr('تعذر إنشاء رمز الربط','Impossible de créer le code')}</p>`}
 }
 function openClass(id){
- const cls=classById(id);if(!cls)return;currentView='class:'+id;const el=root(),l=linkFor(id),subs=assignmentsForClass(id),canManageRoster=!l||l.role==='owner';
+ const cls=classById(id);if(!cls)return;currentView='class:'+id;const el=root(),l=linkFor(id),canManageRoster=!l||l.role==='owner';
  const studentCards=(cls.students||[]).map((s,i)=>{const names=profStudentNamePair(s),call=Number(s.callNumber)||null,search=[names.ar,names.fr,s.nns,call].join(' ').toLowerCase(),primaryName=fr()?(names.fr||names.ar):(names.ar||names.fr),secondaryName=fr()?(names.ar||names.fr):(names.fr||names.ar),primaryDir=fr()?'ltr':'rtl',secondaryDir=fr()?'rtl':'ltr',nameMode=fr()?'is-fr':'is-ar';return `<article class="prof-student-row prof-student-card" data-prof-student-card data-call="${call??10000+i}" data-name="${esc(String(primaryName||'').toLowerCase())}" data-search="${esc(search)}" data-sex="${esc(s.sex||'')}">
   <div class="prof-student-card-main"><span class="prof-student-number">${esc(call??'—')}</span><div class="prof-student-names ${nameMode}"><b dir="${primaryDir}">${esc(primaryName||'—')}</b><small dir="${secondaryDir}">${esc(secondaryName||'—')}</small></div></div>
   ${canManageRoster?`<footer class="prof-student-actions"><button type="button" class="prof-student-edit" data-edit-student="${esc(s.id)}">${tr('تعديل','Modifier')}</button><button type="button" class="prof-student-delete" data-remove-student="${esc(s.id)}">${tr('حذف','Supprimer')}</button></footer>`:''}
@@ -1213,7 +1240,14 @@ function openClass(id){
   q('#profRosterEmpty',el).hidden=shown>0;
  };
  search.oninput=sort.onchange=sex.onchange=applyRosterView;applyRosterView();
- if(canManageRoster){qa('[data-edit-student]',el).forEach(b=>b.onclick=()=>editStudent(id,b.dataset.editStudent,()=>openClass(id)));qa('[data-remove-student]',el).forEach(b=>b.onclick=async()=>{const sid=b.dataset.removeStudent;if(!confirm(tr('حذف هذا التلميذ من القسم الموحد؟ سيختفي من قائمة جميع الأساتذة المرتبطين.','Supprimer cet élève de la classe unifiée ? Il disparaîtra de la liste de tous les professeurs liés.')))return;const snapshot=normalize(profile);cls.students=cls.students.filter(s=>s.id!==sid);for(const a of subs)delete profile.marks?.[a.id]?.[sid];try{await saveProfile(tr('تم تحديث قائمة القسم الموحدة','Liste unifiée mise à jour'),{classId:id,studentId:sid});openClass(id)}catch{profile=snapshot;toast(tr('تعذر حذف التلميذ، بقيت البيانات محفوظة.','Suppression impossible. Les données ont été conservées.'))}})}
+ if(canManageRoster){qa('[data-edit-student]',el).forEach(b=>b.onclick=()=>editStudent(id,b.dataset.editStudent,()=>openClass(id)));qa('[data-remove-student]',el).forEach(button=>button.onclick=async()=>{
+  const studentId=button.dataset.removeStudent;
+  const confirmed=confirm(tr('حذف هذا التلميذ وإعادة ترقيم القائمة؟','Supprimer cet élève et renuméroter la liste ?'));
+  if(!confirmed||!classById(id)?.students.some(student=>student.id===studentId))return;
+  button.disabled=true;
+  try{if(await enqueueProfessorRemoval(id,studentId)&&currentView==='class:'+id)openClass(id)}
+  catch{button.disabled=false;toast(tr('تعذر حفظ الحذف على الجهاز. بقي التلميذ في القائمة.','La suppression locale a échoué. L’élève reste dans la liste.'))}
+ })}
 }
 function duplicatedProfessorCalls(cls){
  const used=new Set();let repeated=0;

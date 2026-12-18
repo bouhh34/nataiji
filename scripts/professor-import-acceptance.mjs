@@ -66,6 +66,30 @@ A-2;محمد سالم;M;2016-02-02`)});
  const {state}=await call('/api/state?classId=primary');
  assert.deepEqual(state.pupils.map(row=>row[0]),['OLD','A-1','A-2']);
  assert.equal(state.marks[0][0],'14');
+ const [old,first,second]=state.pupils;
+ await call('/api/pupils/'+first[7],'PUT',{classId,expected:first,pupil:first.map((value,index)=>index===5?7:value),compact:true});
+ await call('/api/marks','PUT',{classId,term,marks:[['14'],['17'],['11']]});
+ await tab.reload({waitUntil:'domcontentloaded'});
+ await tab.waitForFunction(()=>state.pupils.some(row=>row[5]===7)&&state.marks[1]?.[0]==='17');
+ await school.setOffline(true);
+ await tab.locator('[data-view="students"]:visible').first().click();
+ await tab.locator('#list .nataiji-delete-pupil').first().evaluate(button=>button.click());
+ await tab.locator('.nataiji-power-modal .confirm').click();
+ const projection=()=>({calls:state.pupils.map(pupil=>[pupil[7],pupil[5]]),marks:state.marks.map(row=>row[0])});
+ const expected={calls:[[second[7],1],[first[7],2]],marks:['11','17']};
+ await tab.waitForFunction(()=>state.pupils.length===2);
+ assert.deepEqual(await tab.evaluate(projection),expected);
+ await tab.reload({waitUntil:'domcontentloaded'});
+ await tab.waitForFunction(()=>state.pupils.length===2&&state.marks[1]?.[0]==='17');
+ assert.deepEqual(await tab.evaluate(projection),expected);
+ await school.setOffline(false);await tab.evaluate(()=>window.dispatchEvent(new Event('online')));
+ await tab.waitForFunction(async removed=>{
+  try{const {state}=await(await fetch('/api/state?classId=primary')).json();return state?.pupils.length===2&&state.pupils.every(row=>row[7]!==removed)}
+  catch{return false}
+ },old[7]);
+ const after=(await call('/api/state?classId=primary')).state;
+ assert.deepEqual({calls:after.pupils.map(pupil=>[pupil[7],pupil[5]]),marks:after.marks.map(row=>row[0])},expected);
+ console.log('PASS school deletion: explicit call order, restart offline, and grades remapped by stable identity in the UI and server');
  console.log('PASS school CSV: local append, stable IDs after sync and grade unchanged');
  await school.close();
 }
@@ -193,6 +217,27 @@ try{
   await importModal.locator('[data-done]').click();
   await page.unroute('**'+path,intercept);
   await page.unroute(status);await page.unroute(recognize);
+  if(id!=='large'){
+   const survivorIds=server.filter(row=>row.id!==id+'-existing').sort((a,b)=>a.callNumber-b.callNumber).map(row=>row.id);
+   await importModal.waitFor({state:'detached'});
+   await page.locator('[data-prof-nav="students"]').click();
+   await page.locator('[data-manage-class="'+id+'"]').click();
+   await context.setOffline(true);
+   page.once('dialog',dialog=>dialog.accept());
+   await page.locator('[data-remove-student="'+id+'-existing"]').click();
+   await page.waitForFunction(n=>document.querySelectorAll('.prof-student-row').length===n,size);
+   const visibleRoster=()=>Array.from(document.querySelectorAll('.prof-student-row'),row=>[row.querySelector('[data-edit-student]').dataset.editStudent,Number(row.dataset.call)]);
+   const expected=survivorIds.map((studentId,index)=>[studentId,index+1]);
+   assert.deepEqual(await page.evaluate(visibleRoster),expected);
+   await page.reload({waitUntil:'domcontentloaded'});
+   await page.locator('[data-prof-nav="students"]').click();
+   await page.locator('[data-manage-class="'+id+'"]').click();
+   assert.deepEqual(await page.evaluate(visibleRoster),expected);
+   await context.setOffline(false);await page.evaluate(()=>window.dispatchEvent(new Event('online')));
+   await page.waitForFunction(()=>document.querySelector('#profSyncStatus')?.dataset.state==='saved');
+   assert.deepEqual((await roster(id)).map(row=>[row.id,row.callNumber]),expected);
+   console.log('PASS '+id+': deletion compacts calls after offline reload and verifies the same stable identities on the server');
+  }
  }
  await schoolCsv();
 }finally{await browser.close()}

@@ -40,3 +40,14 @@ export function planPupilCopy(source,target,selectedKeys,newId){
  }
  return{copies:output,skipped};
 }
+
+export const removedProfessorPupilKey=(userId,cls,studentId)=>'removed-professor-pupil:'+JSON.stringify(cls.sharedClassId?['shared',cls.sharedClassId,studentId]:[userId,cls.id,studentId]);
+export const removedSchoolPupilKey=(schoolId,classId,studentId)=>'removed-school-pupil:'+JSON.stringify([schoolId,classId,studentId]);
+export async function recordRemovedPupil(client,key){
+ await client.query("INSERT INTO kv_store(key,value) VALUES($1,'true') ON CONFLICT DO NOTHING",[key]);
+}
+export async function removedPupilKeys(client,keys){
+ if(!keys.length)return new Set();
+ const result=await client.query('SELECT key FROM kv_store WHERE key=ANY($1::text[])',[keys]);
+ return new Set(result.rows.map(row=>row.key));
+}

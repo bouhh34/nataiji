@@ -447,13 +447,13 @@ try{
   void registration.update().catch(error=>console.warn('QA update request failed',error));
   return true;
  })`,true),'request candidate Service Worker update');
- await until(()=>evaluate("caches.keys().then(keys=>keys.includes('nataiji-shell-v234'))",true),'candidate Service Worker precache',80000);
+ await until(()=>evaluate("caches.keys().then(keys=>keys.includes('nataiji-shell-v235'))",true),'candidate Service Worker precache',80000);
  // Precache creation can precede activation. Use the same update control as users.
  await click('#nataijiUpdateNotice button.primary',true);
  await wait(500);
  cdp.close();
  cdp=await deviceClient();
- await until(()=>evaluate("Array.from(document.scripts).some(s=>s.src.includes('professor-v2.js?v=111'))",true),'updated WebView app shell',60000);
+ await until(()=>evaluate("Array.from(document.scripts).some(s=>s.src.includes('professor-v2.js?v=112'))",true),'updated WebView app shell',60000);
  assert.equal(await draftExam('old'),'12');
  const resumed=await until(()=>evaluate(`(() => {
   if(document.querySelector('#profSyncStatus')?.getClientRects().length)return 'professor';
@@ -525,6 +525,37 @@ try{
  assert.equal(results.find(row=>row.student.id==='blank').rank,null);
  await record('android-report-modes-zero-absence-and-blank');
  if(printFailure)throw printFailure;
+ blockWrites=true;
+ air(true);shell('svc','wifi','disable');adb('reverse','--remove','tcp:3222');proxy.closeAllConnections();
+ await until(()=>evaluate('navigator.onLine===false',true),'airplane mode before pupil deletion');
+ await openImportRoster();
+ await click('[data-remove-student="absent"]',true);
+ await tapSystem(/resource-id="android:id\/button1"|text="OK"/,'confirm offline pupil deletion');
+ const survivorCalls=Object.fromEntries(final.classes[0].students.filter(student=>student.id!=='absent')
+  .sort((a,b)=>a.callNumber-b.callNumber).map((student,index)=>[student.id,index+1]));
+ const expected=JSON.stringify(survivorCalls);
+ const restoredCalls=`(()=>{const rows=Array.from(document.querySelectorAll('.prof-student-row'));
+  if(rows.length!==5)return false;
+  const actual=Object.fromEntries(rows.map(row=>[row.querySelector('[data-edit-student]').dataset.editStudent,Number(row.dataset.call)]));
+  return Object.entries(${expected}).every(([id,call])=>actual[id]===call)
+ })()`;
+ await until(()=>evaluate(restoredCalls,true),'contiguous local calls after deletion');
+ cdp.close();cdp=null;shell('am','force-stop',pkg);
+ await openScreen();await pageReady();await openImportRoster();
+ await until(()=>evaluate(restoredCalls,true),'local deletion after immediate force-stop');
+ await openGrades(newId);
+ assert.equal(await evaluate(`document.querySelector('[data-exam][data-sid="${newId}"]').value`,true),'15');
+ blockWrites=false;
+ adb('reverse','tcp:3222','tcp:3222');air(false);shell('svc','wifi','enable');
+ await until(async()=>{
+  const fresh=(await api('/api/professor/profile')).json.profile;
+  const pupils=fresh.classes[0].students;
+  if(pupils.length!==5||pupils.some(student=>survivorCalls[student.id]!==student.callNumber))return false;
+  assert.equal(fresh.marks.math.old.terms['1'].exam,'12');
+  assert.equal(fresh.marks.math[newId].terms['1'].exam,'15');
+  return true;
+ },'server confirmed deletion, calls and survivor grades',60000);
+ await record('android-offline-deletion-compacted-stable-roster',{count:5});
  }
 }catch(error){
  await record('failed',{error:error.message});

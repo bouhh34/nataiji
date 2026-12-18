@@ -43,6 +43,24 @@ assert.equal(absent.status,200);
 const report=await a('/api/professor/classes/room/results?term=1&mode=own');
 assert.equal(report.students[0].absentFromExams,true);assert.equal(report.students[0].rank,null);
 assert.equal(report.students[1].absentFromExams,false);assert.equal(report.students[1].rank,1);
+const beforeDelete=await b('/api/professor/profile');
+const third=card('third','N3',6);
+const [deletion,addition]=await Promise.all([
+ a(route,'PUT',{removeStudentId:'first'}),
+ b(route,'PUT',{changes:[{student:third,expected:null,autoCall:true}]})
+]);
+assert.equal(deletion.removedStudentId,'first');
+assert.equal(addition.status,200);
+const secondAfterDelete=(await b('/api/professor/profile')).profile.classes[0].students.find(student=>student.id==='second');
+assert.equal(secondAfterDelete.callNumber,1);
+const staleSecond=beforeDelete.profile.classes[0].students.find(student=>student.id==='second');
+assert.equal((await b(route,'PUT',{changes:[{student:{...staleSecond,name:'تم التعديل'},expected:staleSecond}]})).changed[0].callNumber,1);
+assert.equal((await b('/api/professor/profile','PUT',{profile:beforeDelete.profile})).status,200);
+assert.equal((await a(route,'PUT',{removeStudentId:'first'})).count,2);
+assert.equal((await b(route,'PUT',{changes:[{student:card('first','N1',3),expected:null}]})).status,409);
+const afterDelete=await a('/api/professor/profile');
+assert.deepEqual(afterDelete.profile.classes[0].students.map(student=>[student.id,student.callNumber]),[['second',1],['third',2]]);
+assert.equal(afterDelete.profile.marks.math.second.terms['1'].exam,'0');
 
 const school=device();
 assert.equal((await school('/api/auth/register','POST',{name:'School',email:'school-'+email,password,school:'Test school'})).status,201);
@@ -60,6 +78,17 @@ assert.equal(imported.status,201);
 assert.deepEqual(imported.pupils.map(row=>row[7]),batch.students.map(row=>row.clientKey));
 assert.equal((await school('/api/pupils/import','POST',batch)).status,200);
 assert.equal((await school('/api/pupils/import','POST',{...batch,students:[{...batch.students[0],name:'مختلف'},batch.students[1]]})).status,409);
+const schoolPeer=device();
+assert.equal((await schoolPeer('/api/auth/login','POST',{email:'school-'+email,password})).status,200);
+const [b1,b2]=imported.pupils;
+assert.equal((await school('/api/pupils/'+b1[7],'PUT',{classId:'primary',expected:b1,pupil:b1.map((value,index)=>index===5?8:value),compact:true})).status,200);
+const eliminated=await school('/api/pupils/'+key+'?classId=primary','DELETE');
+assert.equal(eliminated.verified,true);
+assert.deepEqual(eliminated.pupils.map(row=>[row[7],row[5]]),[[b2[7],1],[b1[7],2]]);
+const editAfter=await schoolPeer('/api/pupils/'+b2[7],'PUT',{classId:'primary',expected:b2,pupil:b2.map((value,index)=>index===1?'اسم معدل':value),compact:true});
+assert.equal(editAfter.pupil[5],1);
+assert.equal((await schoolPeer('/api/pupils/'+key+'?classId=primary','DELETE')).pupils.length,2);
+assert.equal((await schoolPeer('/api/pupils','POST',input)).status,409);
 for(const size of [25,50,100,500]){
  const students=Array.from({length:size},(_,i)=>({name:'محمد سالم',sourceName:'محمد سالم',nameFr:'',nns:`TEST-${size}-${i}`,clientKey:'auto-'+crypto.randomUUID()}));
  const upload={classId:'primary',students};
