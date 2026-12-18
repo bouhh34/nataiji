@@ -77,7 +77,7 @@ window.nataijiStudentImport={parse,parseCsv,open({scope,nextCall,onSave,initialR
    </div>
    <p data-status class="nti-status" role="status" aria-live="polite"></p>
    <label class="nti-text-field" data-source-field><strong>${t('الأسماء المستخرجة (اسم في كل سطر)','Noms extraits (un nom par ligne)')}</strong><textarea data-text rows="5" dir="auto" placeholder="${t('ستظهر الأسماء هنا، ويمكنك تعديلها أو لصقها يدويًا','Les noms apparaîtront ici. Vous pouvez les corriger ou les coller.')}"></textarea></label>
-   <button type="button" class="nti-review-button" data-review>${t('متابعة إلى مراجعة الأسماء','Vérifier les noms')} <span aria-hidden="true">←</span></button>
+   <button type="button" class="nti-review-button" data-review>${t('عرض الأسماء المكتوبة','Afficher les noms saisis')} <span aria-hidden="true">←</span></button>
    <section data-review-tools hidden>
     <button type="button" data-back>${t('رجوع إلى النص الأصلي','Revenir au texte original')}</button>
     <input type="search" data-search aria-label="${t('بحث عن تلميذ','Rechercher un élève')}" placeholder="${t('بحث بالاسم أو رقم النداء','Nom ou numéro d’appel')}">
@@ -312,10 +312,13 @@ window.nataijiStudentImport={parse,parseCsv,open({scope,nextCall,onSave,initialR
    const result=await extract(file,message=>setStatus(message),()=>closed,'both',true);
    if(closed)return;
    const materials=(result.students||[]).map(row=>({...row,uncertain:row.uncertain||result.confidence<65}));
-   const names=parse(result.text);
+   const names=materials.length?materials.map(row=>sourceLine(row.text||row.ar||row.fr)):parse(result.text);
+   if(names.some(name=>!name))throw Error(t('توجد صفوف بلا اسم في نتيجة القراءة؛ أعد استخراج الوثيقة.','Des lignes sans nom ont été détectées ; relancez la lecture.'));
+   materials.forEach((row,i)=>{row.text=names[i]});
    if(!names.length||names.length>800)throw Error(t('لم أجد قائمة من 1 إلى 800 اسم.','Aucune liste valide de 1 à 800 noms.'));
    model.text=text.value=result.text;model.materials=materials;
    showReview(mergeRows(names,materials));
+   if(materials.length&&model.rows.length!==materials.length)throw Error('import_count_mismatch');
   }catch(error){if(!closed)setStatus(t('تعذر استخراج الأسماء. ','Extraction impossible. ')+error.message)}
   finally{busy=false;lock()}
  }
