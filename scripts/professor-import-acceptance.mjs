@@ -95,6 +95,49 @@ A-2;محمد سالم;M;2016-02-02`)});
  console.log('PASS school CSV: local append, stable IDs after sync and grade unchanged');
  await school.close();
 }
+async function gradeRetryAfterPeerDeletion(email,password){
+ const saved=await api('/api/professor/profile');
+ const cls=saved.profile.classes.find(row=>row.id==='individual');
+ const [gone,survivor]=cls.students;
+ const assignmentId='math-deletion';
+ saved.profile.assignments.push({id:assignmentId,classId:cls.id,subject:'Mathématiques',subjectKey:'math'});
+ await api('/api/professor/profile','PUT',{profile:saved.profile,revision:saved.revision});
+ await page.reload({waitUntil:'domcontentloaded'});
+ await page.locator('[data-prof-nav="grades"]').click();
+ await page.locator('#pv2GradeClassSelect').selectOption(cls.id);
+ const path='/api/professor/assignments/'+assignmentId+'/grades';
+ let blocked=false,rejectedDeleted=false;
+ const trap=async route=>{
+  if(!blocked){blocked=true;await route.fulfill({status:503,json:{error:'test_unavailable'}});return}
+  const response=await route.fetch();
+  if(response.status()===400&&(await response.json()).error==='professor_student_not_found')rejectedDeleted=true;
+  await route.fulfill({response});
+ };
+ await page.route('**'+path,trap);
+ const peer=await browser.newContext();
+ try{
+  await page.locator('[data-exam][data-sid="'+gone.id+'"]').fill('9');
+  await page.locator('[data-exam][data-sid="'+survivor.id+'"]').fill('16');
+  await page.waitForFunction(()=>document.querySelector('#profSyncStatus')?.dataset.state==='error');
+  assert.ok(blocked);
+  assert.equal((await peer.request.post(origin+'/api/auth/login',{data:{email,password}})).status(),200);
+  assert.equal((await peer.request.put(origin+'/api/professor/classes/'+cls.id+'/roster',{data:{removeStudentId:gone.id}})).status(),200);
+  await page.locator('#profSyncRetry').click();
+  let mark;
+  for(let attempt=0;attempt<40;attempt++){
+   mark=(await api('/api/professor/profile')).profile.marks[assignmentId]?.[survivor.id]?.terms['1']?.exam;
+   if(mark==='16')break;
+   await wait(250);
+  }
+  assert.equal(mark,'16');
+  assert.ok(rejectedDeleted,'the stale client must encounter the removed identity before retry');
+  const profile=(await api('/api/professor/profile')).profile;
+  assert.equal(profile.marks[assignmentId]?.[gone.id],undefined);
+  assert.equal(profile.classes.find(row=>row.id===cls.id).students[0].id,survivor.id);
+  assert.equal(profile.classes.find(row=>row.id===cls.id).students[0].callNumber,1);
+  console.log('PASS two devices: retry preserves the survivor grade when an older grade batch includes a deleted pupil');
+ }finally{await page.unroute('**'+path,trap);await peer.close()}
+}
 
 try{
  const email=`import-${crypto.randomUUID()}@example.com`,password='Import-QA-90210';
@@ -241,5 +284,6 @@ try{
    console.log('PASS '+id+': deletion compacts calls after offline reload and verifies the same stable identities on the server');
   }
  }
+ await gradeRetryAfterPeerDeletion(email,password);
  await schoolCsv();
 }finally{await browser.close()}

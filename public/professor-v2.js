@@ -330,6 +330,7 @@ async function syncRoster(){
     processing=operation;
     const classId=operation.classId;
     const {removeStudentId}=operation;
+    const visibleOrder=removeStudentId&&currentView==='class:'+classId?classById(classId)?.students.map(student=>[student.id,student.callNumber]):null;
     const r=await api('/api/professor/classes/'+encodeURIComponent(classId)+'/roster',{method:'PUT',body:JSON.stringify({changes:operation.changes,removeStudentId})});
     if(!current())return false;
     const ids=new Set(r.studentIds),changed=new Map((r.changed||[]).map(student=>[student.id,student]));
@@ -361,6 +362,7 @@ async function syncRoster(){
     const cls=classById(classId),saved=confirmedProfile?.classes.find(c=>c.id===classId);
     if(cls&&saved)cls.students=structuredClone(saved.students);
     applyLocalRoster();overlayDrafts();
+    if(visibleOrder&&cls&&currentView==='class:'+classId&&JSON.stringify(visibleOrder)!==JSON.stringify(cls.students.map(student=>[student.id,student.callNumber])))openClass(classId);
    }
    return true;
   }catch(error){
@@ -500,12 +502,23 @@ async function flushGradeAutosave(){
   try{
    syncError=null;
    if(pendingRoster(userId).length&&!await syncRoster())return false;
+   let checkedMissingStudent=false;
    while(journal.snapshot().length){
     if(journal.ready&&!await journal.settled())throw Error('grade_draft_not_committed');
     if(professorUser?.id!==userId||currentUser?.id!==userId||gradeJournal!==journal)throw Object.assign(Error('save_account_changed'),{status:403});
     const snapshot=journal.snapshot().filter(hasProfessorGradeTarget);if(!snapshot.length)break;
     const first=snapshot[0],batch=snapshot.filter(r=>r.assignmentId===first.assignmentId&&r.term===first.term).slice(0,50);
-    const r=await api('/api/professor/assignments/'+encodeURIComponent(first.assignmentId)+'/grades',{method:'PUT',body:JSON.stringify({term:first.term,compact:true,rows:batch.map(row=>({studentId:row.studentId,...row.value,expected:row.expected}))})});
+    let r;
+    try{
+     r=await api('/api/professor/assignments/'+encodeURIComponent(first.assignmentId)+'/grades',{method:'PUT',body:JSON.stringify({term:first.term,compact:true,rows:batch.map(row=>({studentId:row.studentId,...row.value,expected:row.expected}))})});
+    }catch(error){
+     if(error.code!=='professor_student_not_found'||checkedMissingStudent)throw error;
+     checkedMissingStudent=true;
+     await refreshProfile(false);
+     if(batch.every(hasProfessorGradeTarget))throw error;
+     if(currentView.startsWith('grade:')||currentView.startsWith('class:'))renderCurrent();
+     continue;
+    }
     if(!r?.ok||r.verified!==true||r.assignmentId!==first.assignmentId||r.rowCount!==batch.length)throw Error('professor_grade_verification_failed');
     if(professorUser?.id!==userId||currentUser?.id!==userId||gradeJournal!==journal)throw Object.assign(Error('save_account_changed'),{status:403});
     for(const row of batch){

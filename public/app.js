@@ -431,6 +431,7 @@ async function runSchoolGradeFlush(contextFilter=null){
    journal.ack([row]);const cellKey=gradeCellKey({account:row.account,classId:row.classId,term:row.term},row.pupilKey,row.subjectId);gradeExpectedValues.set(cellKey,row.value);if(gradeQueuedValues.get(cellKey)===row.value)gradeQueuedValues.delete(cellKey);const newer=journal.snapshot().some(r=>r.account===row.account&&r.classId===row.classId&&r.term===row.term&&r.pupilKey===row.pupilKey&&r.subjectId===row.subjectId);if(!newer){updateLocalGrade(row,row.value,false);activeStateChanged=true}const key=gradeKey({account:row.account,classId:row.classId,term:row.term});
    if(!rowsForGradeContext({account:row.account,classId:row.classId,term:row.term}).length)failedGradeSaves.delete(key);
   }catch(error){
+   if(error.code==='mark_target_not_found')continue;
    const key=gradeKey({account:row.account,classId:row.classId,term:row.term});failedGradeSaves.set(key,true);
    if(error.code==='mark_conflict'){const current=String(error.data?.currentValue??'');journal.setConflict(row,current);showGradeConflict({...row,conflictValue:current},current)}
    if(sameGradeContext({account:row.account,classId:row.classId,term:row.term}))markSaveStatus(error.code==='mark_conflict'?gradeText('يوجد تعارض يحتاج مراجعتك','Un conflit nécessite votre choix'):gradeText(`تعذر المزامنة؛ بقيت ${journal.snapshot().length} درجة محفوظة محليًا`,`Synchronisation impossible ; ${journal.snapshot().length} note(s) gardée(s) localement`),true);
