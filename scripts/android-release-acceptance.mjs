@@ -139,7 +139,7 @@ async function click(selector,navigates=false){
 }
 async function fill(selector,value){
  const sel=JSON.stringify(selector),input=JSON.stringify(value);
- await until(()=>evaluate(`(()=>{const el=document.querySelector(${sel});if(!el)return false;el.value=${input};el.dispatchEvent(new Event('input',{bubbles:true}));return true})()`),'fill '+selector);
+ await until(()=>evaluate(`(()=>{const el=document.querySelector(${sel});if(!el)return false;if(el.value!==${input}){el.value=${input};el.dispatchEvent(new Event('input',{bubbles:true}));}return true})()`,true),'fill '+selector);
 }
 function readDraftExam(accountId,id){
  const key='nataiji-grade-drafts-v1:'+accountId;
@@ -165,6 +165,21 @@ async function api(p,method='GET',data){
 }
 async function form(){
  const before=acceptedLogins;
+ let startupRetry=false;
+ await until(async()=>{
+  const state=await evaluate(`(()=>{
+   if(document.querySelector('#auth2Form input[name="identifier"]')?.getClientRects().length)return 'login';
+   if(document.querySelector('[data-auth-retry]')?.getClientRects().length)return 'retry';
+   return 'loading';
+  })()`,true);
+  if(state==='login')return true;
+  if(state==='retry'&&!startupRetry){
+   startupRetry=true;
+   await record('android-login-startup-retry-visible');
+   await click('[data-auth-retry]',true);
+  }
+  return false;
+ },'visible Android login form after session status check',60000);
  await fill('#auth2Form input[name="identifier"]',email);
  await fill('#auth2Form input[name="password"]',password);
  let scheduled=false;
