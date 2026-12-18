@@ -51,7 +51,7 @@ window.nataijiStudentImport={parse,parseCsv,open({scope,nextCall,onSave,initialR
  <div class="professor-modal-body">
    <div class="nti-steps" aria-label="${t('مراحل الاستيراد','Étapes de l’importation')}">
      <div data-step="1" aria-current="step"><b>1</b><span>${t('اختيار الملف','Choisir le fichier')}</span></div>
-     <div data-step="2"><b>2</b><span>${t('مراجعة الأسماء','Vérifier les noms')}</span></div>
+     <div data-step="2"><b>2</b><span>${t('الأسماء المستخرجة','Noms extraits')}</span></div>
      <div data-step="3"><b>3</b><span>${t('حفظ التلاميذ','Enregistrer')}</span></div>
    </div>
    <p class="nti-intro">${t('ارفع صورة واضحة أو ملف PDF، ثم راجع الأسماء بالعربية والفرنسية قبل الحفظ.','Importez une photo nette ou un PDF, puis vérifiez les noms en arabe et en français avant de les enregistrer.')}</p>
@@ -77,7 +77,6 @@ window.nataijiStudentImport={parse,parseCsv,open({scope,nextCall,onSave,initialR
    </div>
    <p data-status class="nti-status" role="status" aria-live="polite"></p>
    <label class="nti-text-field" data-source-field><strong>${t('الأسماء المستخرجة (اسم في كل سطر)','Noms extraits (un nom par ligne)')}</strong><textarea data-text rows="5" dir="auto" placeholder="${t('ستظهر الأسماء هنا، ويمكنك تعديلها أو لصقها يدويًا','Les noms apparaîtront ici. Vous pouvez les corriger ou les coller.')}"></textarea></label>
-   <button type="button" class="nti-review-button" data-review>${t('عرض الأسماء المكتوبة','Afficher les noms saisis')} <span aria-hidden="true">←</span></button>
    <section data-review-tools hidden>
     <button type="button" data-back>${t('رجوع إلى النص الأصلي','Revenir au texte original')}</button>
     <input type="search" data-search aria-label="${t('بحث عن تلميذ','Rechercher un élève')}" placeholder="${t('بحث بالاسم أو رقم النداء','Nom ou numéro d’appel')}">
@@ -92,7 +91,7 @@ window.nataijiStudentImport={parse,parseCsv,open({scope,nextCall,onSave,initialR
    <button type="button" data-done hidden>${t('عرض القسم','Voir la classe')}</button>
  </footer></div>`;
  document.body.append(wrap);
- const q=s=>wrap.querySelector(s),status=q('[data-status]'),review=q('[data-review]'),save=q('[data-save]');
+ const q=s=>wrap.querySelector(s),status=q('[data-status]'),save=q('[data-save]');
  const text=q('[data-text]'),list=q('[data-rows]'),store=window.NataijiImportStore;
  let model={batchId:crypto.randomUUID(),text:'',rows:[],materials:[],step:1};
  let busy=false,saving=false,closed=false,hydrated=false,closeAfterSave=false,pendingFile,receipt,choiceGeneration=0,write=Promise.resolve();
@@ -147,7 +146,10 @@ window.nataijiStudentImport={parse,parseCsv,open({scope,nextCall,onSave,initialR
  const selected=()=>model.rows.filter(row=>row.selected);
  function updateSelection(){
   const count=selected().length;
-  save.disabled=busy||saving||!hydrated||!count;
+  const valid=model.rows.length>0&&model.rows.length<=800;
+  save.hidden=model.step===3||!valid;
+  save.disabled=busy||saving||!hydrated||!count||!valid;
+  renderReceipt();
   save.textContent=t(`حفظ التلاميذ في القسم (${count})`,`Enregistrer les élèves dans la classe (${count})`);
  }
  function setStep(number){
@@ -160,10 +162,9 @@ window.nataijiStudentImport={parse,parseCsv,open({scope,nextCall,onSave,initialR
   q('[data-upload]').hidden=number!==1;
   q('.nti-intro').hidden=number!==1;
   q('[data-source-field]').hidden=number!==1;
-  review.hidden=number!==1;
-  q('[data-review-tools]').hidden=number!==2;
-  list.hidden=number!==2;
-  save.hidden=number!==2;
+  q('[data-review-tools]').hidden=number===3||!model.rows.length;
+  q('[data-back]').hidden=number!==2;
+  list.hidden=number===3||!model.rows.length;
   renderReceipt();updateSelection();
  }
  const matchKey=value=>String(value??'').normalize('NFKC').replace(/[\u064b-\u065f\u0670ـ]/g,'').normalize('NFD').replace(/\p{M}/gu,'').toLowerCase().trim();
@@ -272,11 +273,14 @@ window.nataijiStudentImport={parse,parseCsv,open({scope,nextCall,onSave,initialR
   }).catch(()=>{});
 
  }
- review.onclick=()=>{
+ function syncTypedRows(){
   const names=parse(text.value);
-  if(!names.length||names.length>800){setStatus(t('أدخل من 1 إلى 800 اسم.','Saisissez de 1 à 800 noms.'));return}
-  showReview(mergeRows(names,model.materials));
- };
+  model.text=text.value;
+  model.rows=mergeRows(names,model.materials);
+  setStep(1);renderRows();
+  setStatus(names.length>800?t('أدخل من 1 إلى 800 اسم.','Saisissez de 1 à 800 noms.'):names.length?t(`عدد الأسماء: ${names.length}`,`Nombre de noms : ${names.length}`):'');
+  void persist();
+ }
  q('[data-back]').onclick=()=>{setStep(1);void persist();text.focus()};
  q('[data-search]').oninput=renderRows;
  for(const [selector,checked] of [['[data-select-all]',true],['[data-select-none]',false]])q(selector).onclick=()=>{
@@ -299,7 +303,7 @@ window.nataijiStudentImport={parse,parseCsv,open({scope,nextCall,onSave,initialR
   if(field==='phone'){row.consent=false;event.target.closest('[data-row]').querySelector('[data-consent]').checked=false}
   updateSelection();void persist();
  });
- text.oninput=()=>{model.text=text.value;void persist()};
+ text.oninput=syncTypedRows;
  q('[data-close]').focus();
  setStep(1);lock();
 
@@ -345,7 +349,7 @@ window.nataijiStudentImport={parse,parseCsv,open({scope,nextCall,onSave,initialR
  q('[data-file]').onchange=read;q('[data-camera]').onchange=read;
 
  save.onclick=async()=>{
-  if(saving||!hydrated)return;
+  if(busy||saving||!hydrated||model.step===3||model.rows.length>800)return;
   const reviewRows=selected();
   if(!reviewRows.length)return;
   const rows=[];
@@ -390,7 +394,7 @@ window.nataijiStudentImport={parse,parseCsv,open({scope,nextCall,onSave,initialR
     model.text=text.value=[model.text,sourceText].filter(Boolean).join('\n');
     model.materials=[...model.materials,...initialRows];
     showReview([...sourceRows,...initialRows.map(row=>createRow(row.text,row))]);
-   }else if(model.step===2){renderRows();setStatus(t(`تم استخراج ${model.rows.length} تلميذًا.`,`${model.rows.length} élève(s) extrait(s).`))}
+   }else if(model.step===1){if(model.rows.length)renderRows();else if(model.text)syncTypedRows()}else if(model.step===2){renderRows();setStatus(t(`تم استخراج ${model.rows.length} تلميذًا.`,`${model.rows.length} élève(s) extrait(s).`))}
   }catch{setStatus(storageError())}finally{lock()}
  }
  void start();
