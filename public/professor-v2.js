@@ -248,7 +248,12 @@ function pendingRoster(userId=professorUser?.id){
  return operations.sort((a,b)=>a.createdAt-b.createdAt||a.key.localeCompare(b.key));
 }
 function applyLocalRoster(){
- for(const operation of pendingRoster()){
+ const operations=pendingRoster();
+ for(const classId of new Set(operations.map(operation=>operation.classId))){
+  const cls=classById(classId),confirmed=confirmedProfile?.classes.find(row=>row.id===classId);
+  if(cls&&confirmed)cls.students=structuredClone(confirmed.students);
+ }
+ for(const operation of operations){
   const cls=classById(operation.classId);
   if(!cls)continue;
   if(operation.removeStudentId){
@@ -258,9 +263,20 @@ function applyLocalRoster(){
     .map((student,index)=>({...student,callNumber:index+1}));
    continue;
   }
-  const students=new Map(cls.students.map(student=>[student.id,student]));
-  for(const change of operation.changes)students.set(change.student.id,change.student);
-  cls.students=[...students.values()];
+  // Replay positional operations from the confirmed roster, not from an
+  // already shifted optimistic roster (which would shift twice on replay).
+  let ordered=[...cls.students].sort((a,b)=>(a.callNumber??10000)-(b.callNumber??10000));
+  for(const change of operation.changes){
+   let {student,expected}=change;
+   const index=ordered.findIndex(row=>row.id===student.id),current=ordered[index];
+   if(current&&expected&&expected.callNumber===student.callNumber)student={...student,callNumber:current.callNumber};
+   if(current&&(JSON.stringify(current)===JSON.stringify(student)||!expected&&JSON.stringify(current)===JSON.stringify({...student,callNumber:current.callNumber})))continue;
+   if(index>=0)ordered.splice(index,1);
+   const position=change.autoCall&&!current?ordered.length:Math.min(ordered.length,Math.max(0,student.callNumber-1));
+   ordered.splice(position,0,student);
+   ordered=ordered.map((row,i)=>row.callNumber===i+1?row:{...row,callNumber:i+1});
+  }
+  cls.students=ordered;
  }
 }
 function retryRoster(){
@@ -1321,7 +1337,7 @@ async function copyProfessorPupils(classId){
  };
 }
 function nextProfessorCallNumber(cls){
- const used=new Set((cls?.students||[]).map(s=>Number(s?.callNumber)).filter(n=>Number.isInteger(n)&&n>0));let n=1;while(used.has(n))n++;return n
+ return (cls?.students||[]).length+1
 }
 function importStudents(classId){
  const cls=classById(classId),link=linkFor(classId),userId=professorUser?.id;
@@ -1377,7 +1393,7 @@ function studentEditor(classId,studentId,onDone){
     <p id="pv2GuardianStatus" class="prof-student-family-status" role="status" aria-live="polite"></p>
   </section>
   <label class="prof-student-field"><b>NNS / الرقم المدرسي</b><span class="prof-field-optional">Facultatif / اختياري — يمكن تركه فارغًا</span><input id="pv2StudentNns" maxlength="80" dir="ltr" autocomplete="off" value="${esc(existing?.nns||'')}"></label>
-  <label class="prof-student-field"><b>N° d’appel / رقم النداء</b><input id="pv2StudentCall" type="number" inputmode="numeric" min="1" max="9999" step="1" value="${esc(nextCall)}" dir="ltr"><small>رقم ثابت بعد الحفظ وقابل للتعديل يدويًا / Numéro modifiable manuellement.</small></label>
+  <label class="prof-student-field"><b>N° d’appel / رقم النداء</b><input id="pv2StudentCall" type="number" inputmode="numeric" min="1" max="9999" step="1" value="${esc(nextCall)}" dir="ltr"><small>يحدد موضع التلميذ وتُزاح الأرقام الأخرى تلقائيًا / Position de l’élève, les autres numéros sont décalés automatiquement.</small></label>
   <label class="prof-student-field"><b>Sexe / الجنس</b><select id="pv2StudentSex"><option value="male" ${existing?.sex==='male'?'selected':''}>Garçon / ذكر</option><option value="female" ${existing?.sex==='female'?'selected':''}>Fille / أنثى</option></select></label>
   <label class="prof-student-field"><b>Date de naissance / تاريخ الميلاد</b><span class="prof-field-optional">Facultatif / اختياري — يمكن تركه فارغًا</span><input id="pv2StudentBirthDate" type="date" dir="ltr" value="${esc(existing?.birthDate||'')}"></label>
   <div class="prof-student-save-row"><button class="primary" id="pv2StudentSave">${existing?'Enregistrer les modifications / حفظ التعديلات':'Enregistrer / حفظ'}</button></div>
@@ -1414,11 +1430,10 @@ function studentEditor(classId,studentId,onDone){
  ar.addEventListener('blur',()=>{if(!frenchManual&&ar.value.trim()){syncing=true;frInput.value=profNameFr(ar.value);syncing=false}});
  frInput.addEventListener('blur',()=>{if(!arManual&&frInput.value.trim()){syncing=true;ar.value=profNameAr(frInput.value);syncing=false}});
  q('#pv2StudentSave',m.wrap).onclick=async()=>{
-  let {name,nameFr}=resolvedNames();const nns=q('#pv2StudentNns',m.wrap).value.trim(),callNumber=Number(q('#pv2StudentCall',m.wrap).value),sex=q('#pv2StudentSex',m.wrap).value,birthDate=q('#pv2StudentBirthDate',m.wrap).value.trim(),msg=q('.professor-msg',m.wrap);
+  let {name,nameFr}=resolvedNames();const nns=q('#pv2StudentNns',m.wrap).value.trim(),callNumber=Number(q('#pv2StudentCall',m.wrap).value.trim()||existing?.callNumber||nextProfessorCallNumber(cls)),sex=q('#pv2StudentSex',m.wrap).value,birthDate=q('#pv2StudentBirthDate',m.wrap).value.trim(),msg=q('.professor-msg',m.wrap);
   if(!name&&!nameFr){msg.textContent='اكتب الاسم الكامل بالعربية أو الفرنسية / Saisissez le nom complet en arabe ou en français';return}
   if(nns&&cls.students.some(s=>String(s.id)!==String(existing?.id||'')&&String(s.nns||'')===nns)){msg.textContent='هذا NNS موجود في القسم / Ce NNS existe déjà dans la classe';return}
   if(!Number.isInteger(callNumber)||callNumber<1||callNumber>9999){msg.textContent='رقم النداء غير صحيح / Numéro d’appel invalide';return}
-  if(Number(existing?.callNumber)!==callNumber&&cls.students.some(s=>String(s.id)!==String(existing?.id||'')&&Number(s.callNumber)===callNumber)){msg.textContent='رقم النداء مستخدم بالفعل / Ce numéro d’appel est déjà utilisé';return}
   const phoneRaw=q('#pv2GuardianPhone',m.wrap).value.trim(),guardianConsent=q('#pv2GuardianConsent',m.wrap).checked;
   if(phoneRaw&&!guardianConsent){msg.textContent='يلزم تأكيد موافقة ولي الأمر / Accord du parent obligatoire';return}
   const phoneDigits=phoneRaw.replace(/[^0-9]/g,'').replace(/^00/,'');
@@ -1426,7 +1441,7 @@ function studentEditor(classId,studentId,onDone){
   const payload={id:existing?.id||uid(),name:name||profNameAr(nameFr),nameFr:nameFr||profNameFr(name),nns,callNumber,sex:['male','female'].includes(sex)?sex:'',birthDate};
   try{
    if(existing?.sourceName)payload.sourceName=existing.sourceName;
-   enqueueRoster(classId,[{student:payload,expected:existing||null,autoCall:!existing&&callNumber===nextCall}],phoneRaw?[{studentKey:payload.id,phone:phoneDigits}]:[]);
+   enqueueRoster(classId,[{student:payload,expected:existing||null,autoCall:!existing&&!q('#pv2StudentCall',m.wrap).value.trim()}],phoneRaw?[{studentKey:payload.id,phone:phoneDigits}]:[]);
   }catch{msg.textContent=tr('تعذر حفظ التعديل على الجهاز. راجع مساحة التخزين وأعد المحاولة.','Impossible d’enregistrer sur cet appareil. Vérifiez l’espace disponible.');return}
   m.close();onDone?.()
  }
