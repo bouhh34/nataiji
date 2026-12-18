@@ -22,37 +22,29 @@ export function retainLegacyRoster(previous, candidate) {
 }
 
 export function applyRosterChanges(students, changes) {
- const byId = new Map(students.map(student => [student.id, student]));
- const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
- const invalid = code => Object.assign(new Error(code), {status:409});
- const changed = [];
- for (const change of changes) {
-  let {student, expected}=change;
-  const {autoCall}=change;
-  const current = byId.get(student.id);
-  if (current && expected && expected.callNumber===student.callNumber) {
-   expected={...expected,callNumber:current.callNumber};
-   student={...student,callNumber:current.callNumber};
+ let ordered=[...students].sort((a,b)=>(a.callNumber??10000)-(b.callNumber??10000));
+ const original=new Map(students.map(student=>[student.id,student]));
+ const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+ const invalid=code=>Object.assign(new Error(code),{status:409});
+ const touched=new Set();
+ for(const change of changes){
+  let {student,expected}=change;
+  const index=ordered.findIndex(row=>row.id===student.id),current=ordered[index];
+  const unchangedPosition=expected&&expected.callNumber===student.callNumber;
+  if(current&&unchangedPosition){expected={...expected,callNumber:current.callNumber};student={...student,callNumber:current.callNumber}}
+  if(current&&(same(current,student)||!expected&&same(current,{...student,callNumber:current.callNumber}))){
+   touched.add(student.id);continue;
   }
-  if (current && (same(current, student) || autoCall && !expected && same(current, {...student,callNumber:current.callNumber}))) {
-   changed.push(current);
-   continue;
-  }
-  if (!same(current ?? null, expected)) throw invalid('professor_roster_conflict');
-  const others = [...byId.values()].filter(other => other.id !== student.id);
-  if (student.nns && student.nns !== current?.nns && others.some(other => other.nns === student.nns)) throw invalid('professor_duplicate_nns');
-  const calls = new Set(others.map(other => other.callNumber));
-  if (autoCall && !current) {
-   let callNumber = 1;
-   while (calls.has(callNumber)) callNumber++;
-   student={...student,callNumber};
-  }
-  if (student.callNumber !== current?.callNumber && calls.has(student.callNumber)) throw invalid('professor_duplicate_call');
-  byId.set(student.id, student);
-  changed.push(student);
+  if(!same(current??null,expected))throw invalid('professor_roster_conflict');
+  if(student.nns&&student.nns!==current?.nns&&ordered.some(row=>row.id!==student.id&&row.nns===student.nns))throw invalid('professor_duplicate_nns');
+  if(index>=0)ordered.splice(index,1);
+  const position=change.autoCall&&!current?ordered.length:Math.min(ordered.length,Math.max(0,student.callNumber-1));
+  ordered.splice(position,0,student);
+  ordered=ordered.map((row,i)=>row.callNumber===i+1?row:{...row,callNumber:i+1});
+  touched.add(student.id);
  }
- if (byId.size > 800) throw invalid('professor_roster_capacity');
- return {students:[...byId.values()], changed};
+ if(ordered.length>800)throw invalid('professor_roster_capacity');
+ return {students:ordered,changed:ordered.filter(row=>touched.has(row.id)||!same(original.get(row.id),row))};
 }
 
 export function removeAndRenumberProfessorPupil(students, studentId) {
