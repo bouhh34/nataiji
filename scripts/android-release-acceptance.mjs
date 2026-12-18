@@ -60,11 +60,34 @@ async function startApp(port,cwd){
  await until(async()=> (await fetch('http://127.0.0.1:'+port+'/health')).ok,'local backend');
 }
 async function deviceClient(){
- const pid=await until(()=>shell('pidof',pkg).split(' ')[0],'Android process');
- adb('forward','tcp:9222','localabstract:webview_devtools_remote_'+pid);
- const target=await until(async()=> (await (await fetch('http://127.0.0.1:9222/json/list')).json()).find(page=>page.type==='page'&&page.url.startsWith(origin)),'embedded WebView',20000);
- const ws=new WebSocket(target.webSocketDebuggerUrl);
- await new Promise((resolve,reject)=>{ws.addEventListener('open',resolve,{once:true});ws.addEventListener('error',reject,{once:true})});
+ let failures=0;
+ const ws=await until(async()=>{
+  const pid=shell('pidof',pkg).split(' ')[0];
+  if(!pid)return false;
+  adb('forward','tcp:9222','localabstract:webview_devtools_remote_'+pid);
+  const response=await fetch('http://127.0.0.1:9222/json/list',{
+   headers:{Connection:'close'},signal:AbortSignal.timeout(3000)
+  });
+  if(!response.ok)throw Error('WebView target discovery returned HTTP '+response.status);
+  const target=(await response.json()).find(page=>page.type==='page'&&page.url.startsWith(origin));
+  if(!target)return false;
+  // Android can publish a target and replace it before the debugger opens,
+  // particularly during the first page navigation after reboot.
+  const socket=new WebSocket(target.webSocketDebuggerUrl);
+  try{
+   await new Promise((resolve,reject)=>{
+    const timeout=setTimeout(()=>reject(Error('WebView debugger handshake timed out')),4000);
+    socket.addEventListener('open',()=>{clearTimeout(timeout);resolve()},{once:true});
+    socket.addEventListener('error',event=>{
+     clearTimeout(timeout);reject(Error(event.message||'WebView debugger handshake failed'));
+    },{once:true});
+   });
+  }catch(error){
+   socket.close();failures++;throw error;
+  }
+  return socket;
+ },'connect to the live embedded WebView debugger',55000);
+ if(failures)await record('webview-debugger-handshake-recovered',{failedAttempts:failures});
  const pending=new Map();let id=0;
  ws.addEventListener('message',event=>{
   const message=JSON.parse(event.data),entry=pending.get(message.id);
@@ -384,13 +407,13 @@ try{
  air(false);shell('svc','wifi','enable');
  await until(()=>evaluate('navigator.onLine===true'),'restored Android network',45000);
  await evaluate('navigator.serviceWorker.getRegistration().then(r=>r.update()).then(()=>true)');
- await until(()=>evaluate("caches.keys().then(keys=>keys.includes('nataiji-shell-v232'))"),'candidate Service Worker precache',80000);
+ await until(()=>evaluate("caches.keys().then(keys=>keys.includes('nataiji-shell-v233'))"),'candidate Service Worker precache',80000);
  // Precache creation can precede activation. Use the same update control as users.
  await click('#nataijiUpdateNotice button.primary',true);
  await wait(500);
  cdp.close();
  cdp=await deviceClient();
- await until(()=>evaluate("Array.from(document.scripts).some(s=>s.src.includes('professor-v2.js?v=109'))"),'updated WebView app shell',60000);
+ await until(()=>evaluate("Array.from(document.scripts).some(s=>s.src.includes('professor-v2.js?v=110'))"),'updated WebView app shell',60000);
  assert.equal(await draftExam('old'),'12');
  const resumed=await until(()=>evaluate(`(() => {
   if(document.querySelector('#profSyncStatus')?.getClientRects().length)return 'professor';
