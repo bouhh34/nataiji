@@ -434,13 +434,13 @@ try{
  air(false);shell('svc','wifi','enable');
  await until(()=>evaluate('navigator.onLine===true'),'restored Android network',45000);
  await evaluate('navigator.serviceWorker.getRegistration().then(r=>r.update()).then(()=>true)');
- await until(()=>evaluate("caches.keys().then(keys=>keys.includes('nataiji-shell-v233'))"),'candidate Service Worker precache',80000);
+ await until(()=>evaluate("caches.keys().then(keys=>keys.includes('nataiji-shell-v234'))"),'candidate Service Worker precache',80000);
  // Precache creation can precede activation. Use the same update control as users.
  await click('#nataijiUpdateNotice button.primary',true);
  await wait(500);
  cdp.close();
  cdp=await deviceClient();
- await until(()=>evaluate("Array.from(document.scripts).some(s=>s.src.includes('professor-v2.js?v=110'))"),'updated WebView app shell',60000);
+ await until(()=>evaluate("Array.from(document.scripts).some(s=>s.src.includes('professor-v2.js?v=111'))"),'updated WebView app shell',60000);
  assert.equal(await draftExam('old'),'12');
  const resumed=await until(()=>evaluate(`(() => {
   if(document.querySelector('#profSyncStatus')?.getClientRects().length)return 'professor';

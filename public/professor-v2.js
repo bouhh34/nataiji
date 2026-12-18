@@ -342,6 +342,7 @@ async function syncRoster(){
    return true;
   }catch(error){
    if(current()){
+    if(navigator.onLine===false||window.__nataijiOfflineActive)return false;
     rosterError={error,operation:processing};
     if(processing?.scope)await window.NataijiImportStore.acknowledge(processing,'failed').catch(()=>{});
     if(error.status===401&&current())window.nataijiRecheckExpiredSession?.();

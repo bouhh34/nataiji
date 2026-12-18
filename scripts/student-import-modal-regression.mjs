@@ -114,6 +114,30 @@ for(const count of [25,50,100,500])test(`durably save and reopen ${count} select
  assert.equal(y.w.NataijiImportStore.operations('outbox:').length,0);
  y.close();
 });
+test('an earlier import sync error reopens as pending while the device is offline',async()=>{
+ const idb=new IDBFactory(),x=await harness({idb});
+ x.paste(['محمد سالم']);x.q('[data-save]').click();
+ await until(()=>x.q('[data-receipt]').textContent.includes('بانتظار المزامنة'));
+ const [operation]=x.w.NataijiImportStore.operations('outbox:');
+ await x.w.NataijiImportStore.acknowledge(operation,'failed');
+ await until(()=>x.q('[data-receipt]').textContent.includes('تعذرت المزامنة'));
+ x.close();
+ const y=await harness({idb});
+ try{
+  Object.defineProperty(y.w.navigator,'onLine',{value:false,configurable:true});
+  y.w.dispatchEvent(new y.w.Event('offline'));
+  await until(()=>y.q('[data-receipt]').textContent.includes('بانتظار المزامنة'));
+  const {receipt}=await y.w.NataijiImportStore.load(scope);
+  assert.deepEqual(receipt,{key:operation.key,count:1,verified:0,state:'failed'});
+  await y.w.NataijiImportStore.restore('outbox:');
+  assert.deepEqual(Array.from(y.w.NataijiImportStore.operations('outbox:'),part=>Array.from(part.ids)),[Array.from(operation.ids)]);
+  Object.defineProperty(y.w.navigator,'onLine',{value:true});
+  y.w.dispatchEvent(new y.w.Event('online'));
+  await until(()=>y.q('[data-receipt]').textContent.includes('تعذرت المزامنة'));
+  await y.w.NataijiImportStore.acknowledge(operation,'synced');
+  await until(()=>y.q('[data-receipt]').textContent.includes('1 من 1'));
+ }finally{y.close()}
+});
 test('review edits and unused pupils survive closing and reopening without changing identities',async()=>{
  const idb=new IDBFactory();
  const x=await harness({idb});

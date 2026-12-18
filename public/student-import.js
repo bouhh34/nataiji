@@ -110,6 +110,7 @@ window.nataijiStudentImport={parse,parseCsv,open({scope,nextCall,onSave,initialR
  function close(){
   if(saving)return;
   closed=true;window.removeEventListener('nataiji-import-state',refreshReceipt);
+  window.removeEventListener('online',renderReceipt);window.removeEventListener('offline',renderReceipt);
   window.removeEventListener('nataiji-import-auth-required',authRequired);wrap.remove();
   if(originalFocus?.isConnected)originalFocus.focus();
  }
@@ -131,15 +132,18 @@ window.nataijiStudentImport={parse,parseCsv,open({scope,nextCall,onSave,initialR
  function renderReceipt(){
   const out=q('[data-receipt]');
   const verified=receipt?.verified||0;
+  const offline=navigator.onLine===false||window.__nataijiOfflineActive===true;
+  const state=offline&&receipt?.state==='failed'?'pending':receipt?.state;
   out.textContent=receipt?{
    pending:t(`تم حفظ ${receipt.count} تلميذًا على الجهاز. ${receipt.count-verified} تلميذًا بانتظار المزامنة.`,`${receipt.count} élève(s) enregistré(s) sur cet appareil. ${receipt.count-verified} en attente de synchronisation.`),
    failed:t('تعذرت المزامنة، بياناتك محفوظة محليًا.','Échec de la synchronisation. Vos données sont enregistrées sur cet appareil.'),
    synced:t(`تمت مزامنة ${receipt.count} من ${receipt.count} تلميذًا بنجاح.`,`${receipt.count} élève(s) sur ${receipt.count} synchronisé(s).`)
-  }[receipt.state]||'':'';
+  }[state]||'':'';
   q('[data-footer]').hidden=save.hidden&&!receipt;
   q('[data-new]').hidden=q('[data-done]').hidden=!(receipt&&model.step===3);
  }
  window.addEventListener('nataiji-import-state',refreshReceipt);
+ window.addEventListener('online',renderReceipt);window.addEventListener('offline',renderReceipt);
  const selected=()=>model.rows.filter(row=>row.selected);
  function updateSelection(){
   const count=selected().length;
