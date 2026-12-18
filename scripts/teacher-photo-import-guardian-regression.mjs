@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import vm from 'node:vm';
 import crypto from 'node:crypto';
 import {PGlite} from '@electric-sql/pglite';
+import {nextFreeCall,removedSchoolPupilKey,removedPupilKeys,recordRemovedPupil} from '../src/pupil-roster-tools.js';
 import {importedPupilRows} from '../src/student-roster-import.js';
 import {parsePupilGuardian,savePupilGuardian} from '../src/pupil-guardian.js';
 
@@ -11,6 +12,7 @@ test('real teacher photo-import route persists guardian contacts atomically with
  const db=new PGlite();
  try{
   await db.exec(`
+   CREATE TABLE kv_store(key text PRIMARY KEY,value text);
    CREATE TABLE nataiji_pupils(school_id text,class_id text,nns text,data jsonb,position integer,updated_at timestamptz DEFAULT now(),PRIMARY KEY(school_id,class_id,nns));
    CREATE TABLE nataiji_migrations(school_id text,class_id text,resource text,PRIMARY KEY(school_id,class_id,resource));
    CREATE TABLE nataiji_family_contacts(actor_id text,class_id text,student_key text,phone text,consent boolean,updated_at timestamptz DEFAULT now(),PRIMARY KEY(actor_id,class_id,student_key));
@@ -30,7 +32,7 @@ test('real teacher photo-import route persists guardian contacts atomically with
   const from=source.indexOf("app.post('/api/pupils/import',"),to=source.indexOf("\napp.post('/api/pupils',",from);
   assert.ok(from>0&&to>from);
   vm.runInNewContext(source.slice(from,to),{
-   pool,crypto,importedPupilRows,parsePupilGuardian,savePupilGuardian,
+   pool,crypto,nextFreeCall,removedSchoolPupilKey,removedPupilKeys,recordRemovedPupil,importedPupilRows,parsePupilGuardian,savePupilGuardian,
    app:{post:(path,...args)=>{if(path==='/api/pupils/import')route=args.at(-1)}},
    auth(){},
    loadDurableSchoolStructure:async()=>({classes:[{id:'c1'}]}),

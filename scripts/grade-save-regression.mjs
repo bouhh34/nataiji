@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import vm from 'node:vm';
 import { test } from 'node:test';
 
+const journalSource=fs.readFileSync(new URL('../public/school-grade-journal.js',import.meta.url),'utf8');
 const source=fs.readFileSync(new URL('../public/app.js',import.meta.url),'utf8');
 const code=source.slice(source.indexOf('let markCellSaveTail='),source.indexOf("$('#student').onchange="));
 function fixture(){
@@ -11,10 +12,12 @@ function fixture(){
  const button={textContent:'Save',disabled:false};
  const student={value:'0'};
  const state={activeClassId:'class-a',term:'term-1',pupils:[['1','Pupil','','','','','','pupil-1']],subjects:[['Subject',1,'Subject',30,'subject-1']],marks:[[5]],marksByTerm:{},classData:{'class-a':{}}};
- const events={};
+ const events={},stored=new Map();
  const document={documentElement:{lang:'ar'},activeElement:null,querySelector:()=>null,addEventListener(name,callback){events[name]=callback},createElement(){return {textContent:'',type:'',onclick:null}}};
  const window={addEventListener(){},nataijiFindInvalidMark(){return false},nataijiValidateGradeValue(raw,max){const n=Number(raw);return raw===''?{ok:true,value:''}:/^(غائب|غائبة|abs|absent|absente)$/i.test(raw)?{ok:true,value:raw,absent:true}:{ok:Number.isFinite(n)&&n>=0&&n<=max,value:n}}};
- const ctx=vm.createContext({state,currentUser:{id:'owner',schoolId:'school'},document,window,structuredClone,console,Event,syncBusy:false,setTimeout,localStorage:{setItem(){}},renderReports(){},$:s=>s==='#saveState'?status:s==='#student'?student:button,api:async(url,options)=>{requests.push({url,...JSON.parse(options.body)});return await new Promise((resolve,reject)=>deferred.push({resolve,reject}))}});
+ const ctx=vm.createContext({state,currentUser:{id:'owner',schoolId:'school'},document,window,navigator:{onLine:true},structuredClone,console,Event,syncBusy:false,setTimeout,localStorage:{getItem:key=>stored.get(key),setItem:(key,value)=>stored.set(key,value),removeItem:key=>stored.delete(key)},renderReports(){},$:s=>s==='#saveState'?status:s==='#student'?student:button,api:async(url,options)=>{requests.push({url,...JSON.parse(options.body)});return await new Promise((resolve,reject)=>deferred.push({resolve,reject}))}});
+ vm.runInContext(journalSource,ctx);
+ vm.runInContext('window.NataijiSchoolGradeJournal=NataijiSchoolGradeJournal',ctx);
  vm.runInContext(code,ctx);
  return {ctx,state,status,button,requests,deferred,events,edit(value,lastValid){ctx.input={value,dataset:{i:'0',j:'0',...(lastValid===undefined?{}:{lastValid})},classList:{contains:()=>false}};return vm.runInContext('persistMarkCell(input)',ctx)}};
 }
@@ -44,7 +47,8 @@ test('queued saves are not sent under a different account',async()=>{
  const f=fixture(),first=f.edit('10');await tick();const second=f.edit('11');vm.runInContext("currentUser={id:'other',schoolId:'other-school'}",f.ctx);f.deferred[0].resolve({ok:true});await first;await second;assert.equal(f.requests.length,1);
 });
 test('manual save waits for queued single-cell writes and preserves failure',async()=>{
- const f=fixture();const cell=f.edit('10');await tick();const confirm=f.button.onclick();assert.equal(f.requests.length,1);f.deferred[0].reject(new Error('offline'));await cell;await confirm;assert.equal(f.requests.length,1);assert.equal(f.status.classList.dirty,true);
+ const f=fixture();const cell=f.edit('10');await tick();const confirm=f.button.onclick();assert.equal(f.requests.length,1);f.deferred[0].reject(new Error('offline'));await cell;await tick();assert.equal(f.requests.length,2);
+ f.deferred[1].reject(new Error('offline'));await confirm;assert.equal(f.status.classList.dirty,true);
 });
 
 test('absence button snapshots the previous mark before mobile UI mutates state',async()=>{

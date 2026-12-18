@@ -16,14 +16,17 @@ if(!nativeActivity.includes('NataijiOfflineWebViewClient(getBridge(), this)')){
  const init='super.onCreate(savedInstanceState);';
  if(!nativeActivity.includes(init))throw new Error('Review unexpected MainActivity before adding offline fallback');
  nativeActivity=nativeActivity.replace(init,`super.onCreate(savedInstanceState);
-        getBridge().getWebView().setWebViewClient(new NataijiOfflineWebViewClient(getBridge(), this));
-        // BridgeActivity starts navigation during super.onCreate. Restart it
-        // after installing the interceptor only if the device has no network.
-        if (NataijiOfflineWebViewClient.isOffline(this)) {
-            getBridge().getWebView().loadUrl("https://nataiji.onrender.com/");
-        }`);
+        getBridge().getWebView().setWebViewClient(new NataijiOfflineWebViewClient(getBridge(), this));`);
  fs.writeFileSync(activity,nativeActivity);
 }
+const layout='capacitor_bridge_layout_main.xml';
+const originalLayout=fs.readFileSync(path.resolve('node_modules/@capacitor/android/capacitor/src/main/res/layout',layout),'utf8');
+const viewTag='<com.getcapacitor.CapacitorWebView';
+if(!originalLayout.includes(viewTag))throw Error('Unexpected Capacitor WebView layout');
+const layoutDirectory=path.resolve('android/app/src/main/res/layout');
+fs.mkdirSync(layoutDirectory,{recursive:true});
+fs.writeFileSync(path.join(layoutDirectory,layout),originalLayout.replace(viewTag,'<mr.nataiji.app.NataijiWebView'));
+fs.copyFileSync('native/android/NataijiWebView.java',path.join(directory,'NataijiWebView.java'));
 fs.copyFileSync('native/android/NataijiOfflineWebViewClient.java',
  path.join(directory,'NataijiOfflineWebViewClient.java'));
 const manifestPath=path.resolve('android/app/src/main/AndroidManifest.xml');

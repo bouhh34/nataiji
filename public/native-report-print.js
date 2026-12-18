@@ -49,7 +49,7 @@ window.nataijiPrintDocument=async function({html,title='Nataiji',landscape=false
  if(!native())return false;
  if(!supported()){failed();return true}
  if(busy)return true;busy=true;
- try{await window.Capacitor.nativePromise('NataijiPrint','printHtml',{html,title,landscape})}
+ try{await window.Capacitor.nativePromise('NataijiPrint','printHtml',{html:window.nataijiEmbedOfficialSeal?.(html)||html,title,landscape})}
  catch(error){console.error('Native document printing failed',error);failed()}
  return true;
 };
@@ -60,6 +60,6 @@ if(native())window.print=function(){
  document.documentElement?.setAttribute?.('data-nataiji-native-print','');
  window.dispatchEvent?.(new Event('beforeprint'));
  const html=isolatedReport(),landscape=landscapeForCurrentPrint();
- return window.Capacitor.nativePromise('NataijiPrint',html?'printHtml':'print',html?{html,title:'Nataiji',landscape}:{landscape}).catch(error=>{console.error('Native printing failed',error);failed()});
+ return window.Capacitor.nativePromise('NataijiPrint',html?'printHtml':'print',html?{html:window.nataijiEmbedOfficialSeal?.(html)||html,title:'Nataiji',landscape}:{landscape}).catch(error=>{console.error('Native printing failed',error);failed()});
 };
 })();

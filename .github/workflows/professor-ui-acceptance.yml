@@ -11,6 +11,8 @@ on:
       - 'public/index.html'
       - 'scripts/professor-v2-acceptance.mjs'
       - 'scripts/professor-offline-acceptance.mjs'
+      - 'scripts/professor-import-acceptance.mjs'
+      - 'public/student-import*'
       - '.github/workflows/professor-ui-acceptance.yml'
   workflow_dispatch:
 
@@ -72,6 +74,24 @@ jobs:
           node scripts/professor-v2-acceptance.mjs
           node scripts/professor-offline-acceptance.mjs
           node scripts/professor-collaboration-acceptance.mjs
+      - name: Run isolated student import browser acceptance
+        env:
+          NODE_ENV: development
+          PORT: '3223'
+          NATAIJI_TEST_URL: http://127.0.0.1:3223
+          DATABASE_URL: postgresql://postgres:local_test_password@127.0.0.1:5432/nataiji_professor_ui
+          REDIS_URL: ''
+        run: |
+          npm start > /tmp/nataiji-import-ui.log 2>&1 &
+          for i in $(seq 1 40); do
+            if curl --silent --fail http://127.0.0.1:3223/health >/dev/null; then
+              node scripts/professor-import-acceptance.mjs
+              exit $?
+            fi
+            sleep 1
+          done
+          cat /tmp/nataiji-import-ui.log
+          exit 1
       - name: Upload store screenshot previews
         if: always()
         uses: actions/upload-artifact@v4
@@ -82,4 +102,6 @@ jobs:
           retention-days: 30
       - name: Show server log on failure
         if: failure()
-        run: cat /tmp/nataiji-professor-ui.log || true
+        run: |
+          cat /tmp/nataiji-professor-ui.log || true
+          cat /tmp/nataiji-import-ui.log || true

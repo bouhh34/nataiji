@@ -16,8 +16,8 @@
     <link rel="manifest" href="/manifest.webmanifest?v=2" />
     <!-- Prioritize the existing session/bootstrap scripts while preserving defer order. -->
     <link rel="preload" href="/offline-session-v1.js?v=3" as="script" />
-    <link rel="preload" href="/app.js?v=54" as="script" />
-    <link rel="preload" href="/auth-access-v2.js?v=56" as="script" />
+    <link rel="preload" href="/app.js?v=60" as="script" />
+    <link rel="preload" href="/auth-access-v2.js?v=59" as="script" />
     <script>
       (() => {
         const language = localStorage.getItem("nataiji-lang") || "ar";
@@ -46,7 +46,7 @@
     <link rel="stylesheet" href="/more-page-polish-v2.css?v=1" />
     <link rel="stylesheet" href="/student-quick-import-v1.css?v=2" />
     <link rel="stylesheet" href="/teacher-account-sheet-v1.css?v=1" />
-    <link rel="stylesheet" href="/student-import-modal-v1.css?v=5" />
+    <link rel="stylesheet" href="/student-import-modal-v1.css?v=6" />
     <link rel="stylesheet" href="/professor-v1.css?v=1" />
     <link rel="stylesheet" href="/professor-v2.css?v=57" />
     <link rel="stylesheet" href="/director-v1.css?v=12" />
@@ -66,6 +66,7 @@
       @keyframes nataijiBoot { to { transform: translateX(82%) } }
       @media (prefers-reduced-motion: reduce) { #nataijiBootSplash span:after { animation: none; width: 100% } }
     </style>
+    <style>@media print { .school-report-attendance-filter { display: none !important } }</style>
     <script>
       // A slow Render wakeup must never initiate another login while the session is being restored.
       window.setTimeout(() => {
@@ -219,6 +220,7 @@
               ><button data-report="class">كشف القسم</button
               ><button data-report="list">لائحة التلاميذ</button>
             </div>
+            <label class="school-report-attendance-filter"><input type="checkbox" id="schoolHideAbsent"> إخفاء الغائبين عن جميع الامتحانات / Masquer les absents</label>
             <div id="studentReport">
               <div class="report-actions">
                 <select id="student"></select
@@ -292,38 +294,40 @@
       ><button data-view="more">☷<span>المزيد</span></button>
     </nav>
     <script src="/offline-session-v1.js?v=3" defer></script>
-    <script src="/school-grade-journal.js?v=1" defer></script>
-    <script src="/app.js?v=54" defer></script>
+    <script src="/school-grade-journal.js?v=2" defer></script>
+    <script src="/app.js?v=60" defer></script>
     <script src="/app-stability-v1.js?v=7" defer></script>
     <script src="/teacher-timetable-v1.js?v=5" defer></script>
     <link rel="stylesheet" href="/teacher-timetable-v1.css?v=4" />
     <script src="/structure-manager.js?v=24" defer></script>
     <script src="/onboarding-v1.js?v=8" defer></script>
     <script src="/professor-v1.js?v=1" defer></script>
-    <script src="/grade-journal.js?v=1" defer></script>
-    <script src="/student-import.js?v=16" defer></script>
+    <script src="/official-seal-v1.js?v=1" defer></script>
+    <script src="/grade-journal.js?v=4" defer></script>
+    <script src="/student-import-store.js?v=3" defer></script>
+    <script src="/student-import.js?v=21" defer></script>
     <script src="/koutoubi-catalog.js?v=1" defer></script>
     <script src="/koutoubi-offline.js?v=1" defer></script>
     <script src="/koutoubi-resources.js?v=2" defer></script>
-    <script src="/professor-v2.js?v=101" defer></script>
+    <script src="/professor-v2.js?v=117" defer></script>
     <script src="/director-outbox-v1.js?v=1" defer></script>
     <script src="/director-timetables-v1.js?v=2" defer></script>
     <script src="/director-v1.js?v=18" defer></script>
-    <script src="/auth-access-v2.js?v=56" defer></script>
+    <script src="/auth-access-v2.js?v=59" defer></script>
     <script src="/owner-staff-v1.js?v=7" defer></script>
     <script src="/family-engagement-v1.js?v=9" defer></script>
     <script src="/account-isolation.js?v=5" defer></script>
     <script src="/scoring-model-v2.js?v=8" defer></script>
-    <script src="/annual-results-v1.js?v=24" defer></script>
+    <script src="/annual-results-v1.js?v=25" defer></script>
     <script src="/final-grade-entry.js?v=12" defer></script>
-    <script src="/bilingual-data-editor-v1.js?v=28" defer></script>
-    <script src="/official-bilingual-v1.js?v=14" defer></script>
-    <script src="/class-report-layout-v2.js?v=10" defer></script>
-    <script src="/two-students-a4-v1.js?v=19" defer></script>
-    <script src="/app-power-v1.js?v=17" defer></script>
+    <script src="/bilingual-data-editor-v1.js?v=33" defer></script>
+    <script src="/official-bilingual-v1.js?v=15" defer></script>
+    <script src="/class-report-layout-v2.js?v=11" defer></script>
+    <script src="/two-students-a4-v1.js?v=20" defer></script>
+    <script src="/app-power-v1.js?v=19" defer></script>
     <script src="/student-mobile-cards-v1.js?v=3" defer></script>
     <script src="/pupil-roster-actions-v1.js?v=2" defer></script>
-    <script src="/student-quick-import-v1.js?v=1" defer></script>
+    <script src="/student-quick-import-v1.js?v=2" defer></script>
     <script src="/school-year-archive-v1.js?v=6" defer></script>
     <script src="/year-promotion-v1.js?v=2" defer></script>
     <script src="/grade-mobile-ui-v1.js?v=13" defer></script>
@@ -339,7 +343,7 @@
     <script src="/nataiji-home-reference-v1.js?v=3" defer></script>
     <script src="/teacher-account-sheet-v1.js?v=2" defer></script>
     <script src="/more-page-v1.js?v=10" defer></script>
-    <script src="/native-report-print.js?v=7" defer></script>
+    <script src="/native-report-print.js?v=8" defer></script>
     <!-- Keep the former head-deferred enhancers after all application scripts. -->
     <script id="nataiji-feather" src="/vendor/feather.min.js" defer></script>
     <script id="nataiji-luxury-script" src="/luxury-ui-v1.js?v=6" defer></script>

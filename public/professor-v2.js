@@ -93,7 +93,12 @@ function profRegion(){return fr()?(profile.regionFr||PROF_PLACE_FR[profile.regio
 function profInspection(){return fr()?(profile.inspectionFr||profTranslit(profile.inspection)):profile.inspection}
 function profNamePair(v){const raw=String(v||'').trim(),hasArabic=/[\u0600-\u06ff]/u.test(raw);return{ar:hasArabic?raw:'',fr:hasArabic?profNameFr(raw):raw}}
 function profStudentName(student){const ar=String(student?.name||'').trim(),manual=String(student?.nameFr||'').trim();return fr()?(manual||profNameFr(ar)):(ar||profNameAr(manual))}
-function profStudentNamePair(student){const rawAr=String(student?.name||'').trim(),manual=String(student?.nameFr||'').trim(),ar=rawAr||profNameAr(manual);return{ar,fr:manual||profNameFr(ar)}}
+function profStudentNamePair(student){
+ const rawAr=String(student?.name||'').trim(),manual=String(student?.nameFr||'').trim();
+ if(student?.sourceName)return {ar:rawAr,fr:manual};
+ const ar=rawAr||profNameAr(manual);
+ return {ar,fr:manual||profNameFr(ar)};
+}
 function profClassPair(v){const raw=String(v||'').trim();return{ar:raw,fr:profClassFr(raw)}}
 function profSchoolPair(){const ar=String(profile.schoolName||'').trim(),frName=String(profile.schoolNameFr||'').trim()||profSchoolFrAuto(ar);return{ar,fr:frName}}
 function profRegionPair(){const ar=String(profile.region||'').trim(),frName=String(profile.regionFr||'').trim()||PROF_PLACE_FR[ar]||profTranslit(ar);return{ar,fr:frName}}
@@ -180,6 +185,14 @@ function professorTermAverageDisplay(m,term){
 function professorReportTermAverage(test,exam,avg){
  return professorIsAbsent(test)&&professorIsAbsent(exam)?dualReportLabel('غائب','Absent'):resultText(avg)
 }
+function hideProfessorAbsentees(){return localStorage.getItem('nataiji-professor-hide-absent:'+professorUser?.id)==='1'}
+function filterProfessorReport(data){
+ return hideProfessorAbsentees()?{...data,students:data.students.filter(row=>!row.absentFromExams)}:data;
+}
+function localAbsentFromExams(assignments,studentId,term,annual){
+ const periods=annual?[1,2,3]:[term];
+ return assignments.length>0&&assignments.every(a=>periods.every(t=>professorIsAbsent(termRecord(marksFor(a.id)?.[studentId],t).displayExam)));
+}
 function professorStudentFullyAbsent(row){
  const results=Array.isArray(row?.subjectResults)?row.subjectResults:[];
  return results.length>0&&results.every(r=>professorIsAbsent(r?.tests?.[0])&&professorIsAbsent(r?.exam))
@@ -222,7 +235,191 @@ function modal(title,body){
  }
  w.addEventListener('keydown',e=>{if(e.key==='Escape'){e.preventDefault();close()}if(e.key==='Tab'){const controls=qa('button:not([disabled]),a[href],input:not([disabled]),select:not([disabled]),textarea:not([disabled])',w).filter(x=>!x.hidden&&x.getClientRects().length),first=controls[0],last=controls.at(-1);if(e.shiftKey&&document.activeElement===first){e.preventDefault();last?.focus()}else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first?.focus()}}});q('.professor-x',w).focus();return{wrap:w,close}
 }
-let gradeJournal=null,confirmedProfile=null,syncError=null,syncRetry=0;
+let gradeJournal=null,confirmedProfile=null,profileRevision='',syncError=null,syncRetry=0;
+let rosterFlush=null,rosterRetry=null,rosterError=null;
+let professorRosterRestoreFailed=false;
+function rosterPrefix(userId=professorUser?.id){return 'nataiji-professor-roster-v1:'+userId+':'}
+function pendingRoster(userId=professorUser?.id){
+ if(!userId)return [];
+ const prefix=rosterPrefix(userId),operations=window.NataijiImportStore?.operations(prefix)||[];
+ for(let i=0;i<localStorage.length;i++){
+  const key=localStorage.key(i);
+  if(key?.startsWith(prefix))operations.push({key,...JSON.parse(localStorage.getItem(key))});
+ }
+ return operations.sort((a,b)=>a.createdAt-b.createdAt||a.key.localeCompare(b.key));
+}
+function applyLocalRoster(){
+ const operations=pendingRoster();
+ for(const classId of new Set(operations.map(operation=>operation.classId))){
+  const cls=classById(classId),confirmed=confirmedProfile?.classes.find(row=>row.id===classId);
+  if(cls&&confirmed)cls.students=structuredClone(confirmed.students);
+ }
+ for(const operation of operations){
+  const cls=classById(operation.classId);
+  if(!cls)continue;
+  if(operation.removeStudentId){
+   const survivors=cls.students.filter(student=>student.id!==operation.removeStudentId);
+   if(survivors.length!==cls.students.length)cls.students=survivors
+    .sort((a,b)=>(a.callNumber??10000)-(b.callNumber??10000))
+    .map((student,index)=>({...student,callNumber:index+1}));
+   continue;
+  }
+  // Replay positional operations from the confirmed roster, not from an
+  // already shifted optimistic roster (which would shift twice on replay).
+  let ordered=[...cls.students].sort((a,b)=>(a.callNumber??10000)-(b.callNumber??10000));
+  for(const change of operation.changes){
+   let {student,expected}=change;
+   const index=ordered.findIndex(row=>row.id===student.id),current=ordered[index];
+   if(current&&expected&&expected.callNumber===student.callNumber)student={...student,callNumber:current.callNumber};
+   if(current&&(JSON.stringify(current)===JSON.stringify(student)||!expected&&JSON.stringify(current)===JSON.stringify({...student,callNumber:current.callNumber})))continue;
+   if(current&&expected&&expected.callNumber===change.student.callNumber){ordered[index]=student;continue}
+   if(index>=0)ordered.splice(index,1);
+   const position=change.autoCall&&!current?ordered.length:Math.min(ordered.length,Math.max(0,student.callNumber-1));
+   ordered.splice(position,0,student);
+   ordered=ordered.map((row,i)=>row.callNumber===i+1?row:{...row,callNumber:i+1});
+  }
+  cls.students=ordered;
+ }
+}
+function retryRoster(){
+ clearTimeout(rosterRetry);
+ rosterRetry=setTimeout(()=>{if(professorUser)void syncRoster()},6000);
+}
+async function enqueueRoster(classId,changes,contacts=[]){
+ const userId=professorUser.id;
+ const key=rosterPrefix()+uid();
+ const previous=pendingRoster().at(-1)?.createdAt||0;
+ await window.NataijiImportStore.enqueue({key,classId,changes,contacts,createdAt:Math.max(Date.now(),previous+1)});
+ if(professorUser?.id!==userId||currentUser?.id!==userId)return false;
+ applyLocalRoster();
+ updateSyncStatus();
+ void syncRoster();
+}
+async function enqueueProfessorRemoval(classId,removeStudentId){
+ const userId=professorUser.id,key=rosterPrefix()+uid();
+ const previous=pendingRoster().at(-1)?.createdAt||0;
+ await window.NataijiImportStore.enqueue({key,classId,removeStudentId,changes:[],createdAt:Math.max(Date.now(),previous+1)});
+ if(professorUser?.id!==userId||currentUser?.id!==userId)return false;
+ applyLocalRoster();updateSyncStatus();
+ void syncRoster().then(()=>flushGradeAutosave());
+ return true;
+}
+function rebaseRosterCall(changes,requested,saved){
+ const fields=['id','name','nameFr','nns','birthDate','sex'];
+ return changes.map(change=>{
+  const baseline=change.expected;
+  if(!baseline||baseline.callNumber!==requested.callNumber||!fields.every(field=>String(baseline[field]??'')===String(requested[field]??'')))return change;
+  return {...change,expected:{...baseline,callNumber:saved.callNumber},student:change.student.callNumber===requested.callNumber?{...change.student,callNumber:saved.callNumber}:change.student};
+ });
+}
+async function reconcileQueuedRosterCalls(userId,operation,changed){
+ const later=pendingRoster(userId).filter(row=>row.createdAt>operation.createdAt&&row.classId===operation.classId);
+ for(const {student,expected,autoCall} of operation.changes){
+  let requested=student,saved=changed.get(student.id);
+  if(!autoCall||expected||!saved||requested.callNumber===saved.callNumber)continue;
+  for(const row of later){
+   const rebased=rebaseRosterCall(row.changes,requested,saved);
+   const updated=rebased.findIndex((change,index)=>change!==row.changes[index]);
+   if(updated<0)continue;
+   const {key,...data}=row;
+   if(row.durable||row.scope)await window.NataijiImportStore.enqueue({...row,changes:rebased});
+   else if(localStorage.getItem(key))localStorage.setItem(key,JSON.stringify({...data,changes:rebased}));
+   else continue;
+   requested=row.changes[updated].student;
+   saved=rebased[updated].student;
+   row.changes=rebased;
+   if(requested.callNumber===saved.callNumber)break;
+  }
+ }
+}
+async function syncRoster(){
+ if(rosterFlush)return rosterFlush;
+ if(professorRosterRestoreFailed||!professorUser||currentUser?.id!==professorUser.id||navigator.onLine===false||window.__nataijiOfflineActive)return false;
+ const userId=professorUser.id,operations=pendingRoster(userId);
+ if(!operations.length)return true;
+ const current=()=>professorUser?.id===userId&&currentUser?.id===userId;
+ rosterFlush=(async()=>{
+  let processing;
+  try{
+   rosterError=null;
+   for(const entry of operations){
+    if(!current())return false;
+    const inDatabase=entry.scope||entry.durable;
+    const stored=inDatabase?null:localStorage.getItem(entry.key);
+    if(!stored&&!inDatabase)continue;
+    const operation=inDatabase?entry:{key:entry.key,...JSON.parse(stored)};
+    processing=operation;
+    const classId=operation.classId;
+    const {removeStudentId}=operation;
+    const visibleOrder=currentView==='class:'+classId?classById(classId)?.students.map(student=>[student.id,student.callNumber]):null;
+    const r=await api('/api/professor/classes/'+encodeURIComponent(classId)+'/roster',{method:'PUT',body:JSON.stringify({changes:operation.changes,removeStudentId,operationId:operation.key})});
+    if(!current())return false;
+    const ids=new Set(r.studentIds),changed=new Map((r.changed||[]).map(student=>[student.id,student]));
+    if(!r.ok||r.classId!==classId||r.count!==ids.size||r.studentIds?.length!==ids.size||operation.changes.some(({student})=>!ids.has(student.id)||!changed.has(student.id)))throw Error('professor_roster_verification_failed');
+    if(removeStudentId&&(r.removedStudentId!==removeStudentId||ids.has(removeStudentId)))throw Error('professor_roster_verification_failed');
+    const confirmed=confirmedProfile?.classes.find(c=>c.id===classId);
+    const authoritative=new Map((confirmed?.students||[]).map(student=>[student.id,student]));
+    if(removeStudentId)authoritative.delete(removeStudentId);
+    for(const [id,student] of changed)authoritative.set(id,student);
+    if(!confirmed||authoritative.size!==ids.size||[...ids].some(id=>!authoritative.has(id))||!profileRevision||r.previousRevision!==profileRevision){
+     await refreshProfile(false);
+     if(!current())return false;
+    }else{
+     confirmed.students=r.studentIds.map(id=>authoritative.get(id));
+     if(removeStudentId)for(const assignment of confirmedProfile.assignments){
+      if(assignment.classId===classId)delete confirmedProfile.marks[assignment.id]?.[removeStudentId];
+     }
+     profileRevision=r.revision;
+     cacheVerifiedProfessorProfile();
+    }
+    await reconcileQueuedRosterCalls(userId,operation,changed);
+    for(const contact of operation.contacts||[]){
+     await api('/api/family/contacts',{method:'PUT',body:JSON.stringify({classId,...contact,consent:true})});
+     if(!current())return false;
+    }
+    if(inDatabase)await window.NataijiImportStore.acknowledge(operation,'synced');
+    else localStorage.removeItem(operation.key);
+    if(!current())return false;
+    const cls=classById(classId),saved=confirmedProfile?.classes.find(c=>c.id===classId);
+    if(cls&&saved)cls.students=structuredClone(saved.students);
+    applyLocalRoster();overlayDrafts();
+    if(visibleOrder&&cls&&currentView==='class:'+classId&&JSON.stringify(visibleOrder)!==JSON.stringify(cls.students.map(student=>[student.id,student.callNumber])))openClass(classId);
+   }
+   return true;
+  }catch(error){
+   if(current()){
+    if(navigator.onLine===false||window.__nataijiOfflineActive)return false;
+    rosterError={error,operation:processing};
+    if(processing?.scope)await window.NataijiImportStore.acknowledge(processing,'failed').catch(()=>{});
+    if(error.status===401&&current())window.nataijiRecheckExpiredSession?.();
+    if(!error.status||error.status>=500||error.status===429)retryRoster();
+   }
+   return false;
+  }finally{rosterFlush=null;if(current())updateSyncStatus()}
+ })();
+ const result=await rosterFlush;
+ if(result&&pendingRoster(userId).length&&current())return syncRoster();
+ return result;
+}
+async function restoreProfessorRoster(user){
+ try{
+  await window.NataijiImportStore?.restore(rosterPrefix(user.id));
+  if(professorUser!==user||currentUser?.id!==user.id)return false;
+  professorRosterRestoreFailed=false;
+  return true;
+ }catch{
+  if(professorUser===user&&currentUser?.id===user.id)professorRosterRestoreFailed=true;
+  return false;
+ }
+}
+async function retryProfessorLocalStorage(){
+ const user=professorUser,journal=gradeJournal;
+ if(!user||!journal)return false;
+ const [gradeOk,rosterOk]=await Promise.all([journal.retry(),restoreProfessorRoster(user)]);
+ if(professorUser!==user||gradeJournal!==journal||currentUser?.id!==user.id)return false;
+ applyLocalRoster();overlayDrafts();renderCurrent();
+ return gradeOk&&rosterOk;
+}
 function draftPair(record){return {test:String(record?.tests?.[0]??''),exam:String(record?.exam??'')}}
 function overlayDrafts(){
  for(const row of gradeJournal?.snapshot()||[]){
@@ -232,27 +429,73 @@ function overlayDrafts(){
   rec.tests[0]=row.value.test;rec.exam=row.value.exam
  }
 }
+async function reviewRosterDraft(){
+ const selected=rosterError,operation=selected?.operation;
+ if(!operation)return;
+ const userId=professorUser?.id;
+ const m=modal(tr('تعديلات التلاميذ المعلقة','Modifications élèves en attente'),`<p class="professor-msg" role="status"></p><div data-roster-review></div><button type="button" id="profRosterExport">${tr('تصدير نسخة','Exporter une copie')}</button>`);
+ q('#profRosterExport',m.wrap).onclick=exportProfessorBackup;
+ const status=q('.professor-msg',m.wrap);
+ if(operation.scope||operation.removeStudentId||selected.error?.code!=='professor_roster_conflict'){
+  status.textContent=tr('تعذرت المزامنة. صدّر نسخة واضغط مزامنة لإعادة المحاولة.','La synchronisation a échoué. Exportez une copie, puis réessayez.');
+  return;
+ }
+ try{
+  await refreshProfile(false);
+  if(professorUser?.id!==userId||!m.wrap.isConnected)return;
+  const current=confirmedProfile.classes.find(c=>c.id===operation.classId);
+  if(!current)throw Error('professor_class_not_found');
+  const existing=new Map(current.students.map(student=>[student.id,student]));
+  const changes=operation.changes.map(change=>({...change,expected:existing.get(change.student.id)||null}));
+  const table=q('[data-roster-review]',m.wrap);
+  table.innerHTML=changes.map(change=>{
+   const details=student=>student?esc([student.name,student.nameFr,student.nns,student.callNumber,student.sex,student.birthDate].filter(Boolean).join(' · ')):'—';
+   return `<p>${tr('الخادم','Serveur')}: ${details(change.expected)}<br>${tr('الجهاز','Appareil')}: ${details(change.student)}</p>`;
+  }).join('')+`<button type="button" data-retry-roster>${tr('حفظ تعديلات هذا الجهاز بعد المراجعة','Enregistrer les modifications de cet appareil après vérification')}</button>`;
+  q('[data-retry-roster]',table).onclick=()=>{
+   if(professorUser?.id!==userId||!localStorage.getItem(operation.key))return;
+   const {key,...stored}=operation;
+   try{localStorage.setItem(key,JSON.stringify({...stored,changes}));m.close();void syncRoster().then(()=>flushGradeAutosave())}
+   catch{status.textContent=tr('تعذر تثبيت المسودة محليًا','Échec de l’enregistrement local')}
+  };
+ }catch{status.textContent=tr('تعذر قراءة النسخة الحالية','Impossible de lire la version actuelle')}
+}
 function cacheVerifiedProfessorProfile(){
  try{if(professorUser?.id&&confirmedProfile)localStorage.setItem('nataiji-professor-profile-v1:'+professorUser.id,
-  JSON.stringify({classes:confirmedProfile.classes,profile:confirmedProfile,classLinks:links,catalog:academicCatalog}))}catch{}
+  JSON.stringify({classes:confirmedProfile.classes,profile:confirmedProfile,classLinks:links,catalog:academicCatalog,revision:profileRevision}))}catch{}
 }
-async function refreshProfile(){
- const [r,cat]=await Promise.all([api('/api/professor/profile'),api('/api/professor/catalog').catch(()=>null)]);
+async function refreshProfile(includeCatalog=true){
+ const user=professorUser;
+ const [r,cat]=await Promise.all([api('/api/professor/profile'),includeCatalog&&!academicCatalog.levels.length?api('/api/professor/catalog').catch(()=>null):null]);
+ if(user!==professorUser)throw Error('save_account_changed');
+ profileRevision=r.revision||'';
  confirmedProfile=normalize(r.profile);profile=normalize(r.profile);links=r.classLinks||{};if(cat?.catalog)academicCatalog=cat.catalog;
  cacheVerifiedProfessorProfile();
- overlayDrafts();updateSyncStatus();return r
+ applyLocalRoster();overlayDrafts();updateSyncStatus();return r
 }
-async function saveProfile(message=''){
+async function saveProfile(message='',removal){
+ if(pendingRoster().length){void syncRoster();throw Error('roster_pending')}
  if(!await flushGradeAutosave()){toast(tr('زامن مسودات الدرجات أولًا قبل تعديل بيانات القسم.','Synchronisez les brouillons avant de modifier la classe.'));throw Error('drafts_pending')}
  const sent=structuredClone(profile),sentJson=JSON.stringify(sent);
- const r=await api('/api/professor/profile',{method:'PUT',body:JSON.stringify({profile:sent})});
- confirmedProfile=normalize(r.profile);if(JSON.stringify(profile)===sentJson)profile=normalize(r.profile);
+ let r;
+ try{r=await api('/api/professor/profile',{method:'PUT',body:JSON.stringify({profile:sent,revision:profileRevision,removal})})}
+ catch(error){
+  if(error.code==='professor_profile_conflict')toast(tr('تغيّرت البيانات على جهاز آخر. حدّث القسم ثم أعد العملية.','Les données ont changé sur un autre appareil. Actualisez puis réessayez.'));
+  throw error;
+ }
+
+ profileRevision=r.revision||'';confirmedProfile=normalize(r.profile);if(JSON.stringify(profile)===sentJson)profile=normalize(r.profile);
  overlayDrafts();links=r.classLinks||links||{};cacheVerifiedProfessorProfile();if(message)toast(message);return r
 }
 function gradeStatus(text){const el=q('#pv2GradeFeedback');if(el)el.textContent=text}
+function hasProfessorGradeTarget(row){
+ const assignment=profile.assignments.find(item=>item.id===row.assignmentId);
+ return assignment&&classById(assignment.classId)?.students.some(student=>student.id===row.studentId);
+}
 function updateSyncStatus(){
- const count=gradeJournal?.rows.size||0,unavailable=gradeJournal&&!gradeJournal.available;
- let text=unavailable?tr('تعذر حفظ المسودة على الجهاز؛ لا تغلق التطبيق قبل الحفظ على الخادم.','Brouillon local indisponible : gardez l’application ouverte jusqu’à l’enregistrement serveur.'):
+ const gradeCount=gradeJournal?.rows.size||0, rosterCount=pendingRoster().length, count=gradeCount+rosterCount, unavailable=gradeJournal&&!gradeJournal.available;
+ const localRestoreError=professorRosterRestoreFailed||unavailable;
+ let text=professorRosterRestoreFailed?tr('تعذر استعادة تعديلات قائمة التلاميذ من الجهاز. أعد محاولة القراءة.','La liste locale en attente est inaccessible. Réessayez sa lecture.'):rosterError?tr('تعديلات التلاميذ محفوظة على الجهاز وبانتظار المراجعة أو المزامنة.','Les modifications des élèves restent sur cet appareil en attente de vérification ou de synchronisation.'):unavailable?tr('تعذر حفظ المسودة على الجهاز؛ لا تغلق التطبيق قبل الحفظ على الخادم.','Brouillon local indisponible : gardez l’application ouverte jusqu’à l’enregistrement serveur.'):
  syncError?.code==='professor_grade_conflict'?tr('توجد علامات مختلفة على جهاز آخر؛ راجعها قبل المزامنة.','Des notes diffèrent sur un autre appareil. Vérifiez avant de synchroniser.'):
  [401,403].includes(syncError?.status)?tr('انتهت الجلسة أو تغيّرت الصلاحيات؛ سجّل الدخول مجددًا لاستعادة مسودتك.','Session expirée ou droits modifiés : reconnectez-vous pour retrouver le brouillon.'):
  count?tr('محفوظ على الجهاز · '+count+' نتيجة بانتظار المزامنة','Enregistré sur cet appareil · '+count+' note(s) à synchroniser'):
@@ -260,47 +503,65 @@ function updateSyncStatus(){
  tr('✓ جميع التغييرات محفوظة على الخادم','✓ Toutes les modifications sont enregistrées sur le serveur');
  const banner=q('#profSyncStatus');if(banner){
   const offline=navigator.onLine===false||window.__nataijiOfflineActive;
-  banner.dataset.state=syncError||unavailable?'error':count||offline?'pending':'saved';
+  banner.dataset.state=gradeJournal?.committing?'persisting':syncError||rosterError||localRestoreError?'error':count||offline?'pending':'saved';
   q('[data-sync-text]',banner).textContent=banner.dataset.state==='error'?text:
+   gradeJournal?.committing?tr('جارٍ حفظ الدرجات على الجهاز…','Enregistrement des notes sur cet appareil…'):
    count?tr('محفوظ محليًا · '+count+' للمزامنة','Enregistré ici · '+count+' à synchroniser'):
    offline?tr('دون اتصال','Hors connexion'):tr('✓ محفوظ','✓ Enregistré');
   banner.title=text;
-  q('#profSyncRetry',banner).hidden=!count;
-  q('#profSyncReview',banner).hidden=!syncError;
+  q('#profSyncRetry',banner).hidden=!count&&!localRestoreError;
+  q('#profSyncRetry',banner).textContent=localRestoreError?tr('إعادة المحاولة','Réessayer'):tr('مزامنة','Synchroniser');
+  q('#profSyncReview',banner).hidden=!syncError&&!rosterError;
   q('#profSyncRetry',banner).disabled=!!gradeSaveInFlight;
  }
 }
 function currentGradeSaveContext(){const m=String(currentView||'').match(/^grade:([^:]+):([123])$/);return m?{assignmentId:m[1],term:Number(m[2])}:null}
-function professorGradeRows(ctx){
+function professorGradeRows(ctx,studentId){
  const a=profile.assignments.find(x=>String(x.id)===String(ctx?.assignmentId)),cls=a?classById(a.classId):null,marks=a?marksFor(a.id):{};
- return (cls?.students||[]).map(student=>{const rec=ensureProfessorTerm(marks[student.id]||(marks[student.id]={terms:{}}),ctx.term);return{studentId:String(student.id),test:rec.tests[0]??'',exam:rec.exam??''}})
+ const students=cls?.students||[];
+ return (studentId?students.filter(student=>String(student.id)===String(studentId)):students).map(student=>{const rec=ensureProfessorTerm(marks[student.id]||(marks[student.id]={terms:{}}),ctx.term);return{studentId:String(student.id),test:rec.tests[0]??'',exam:rec.exam??''}})
 }
-function stageGradeDraft(studentId){
+function stageGradeDraft(studentId,field){
  const ctx=currentGradeSaveContext();if(!ctx||!gradeJournal)return;
- for(const row of professorGradeRows(ctx)){
-  if(studentId&&row.studentId!==String(studentId))continue;
+ for(const row of professorGradeRows(ctx,studentId)){
   const expected=draftPair(confirmedProfile?.marks?.[ctx.assignmentId]?.[row.studentId]?.terms?.[String(ctx.term)]);
-  gradeJournal.stage(ctx,row.studentId,expected,row)
+  gradeJournal.stage(ctx,row.studentId,expected,row,field)
  }
  updateSyncStatus()
 }
-function scheduleGradeAutosave(studentId){
- gradeEditRevision++;stageGradeDraft(studentId);if(gradeSaveTimer)clearTimeout(gradeSaveTimer);
+function scheduleGradeAutosave(studentId,field){
+ gradeEditRevision++;stageGradeDraft(studentId,field);if(gradeSaveTimer)clearTimeout(gradeSaveTimer);
  gradeSaveTimer=setTimeout(()=>{gradeSaveTimer=null;void flushGradeAutosave()},800)
 }
 async function flushGradeAutosave(){
  if(gradeSaveTimer){clearTimeout(gradeSaveTimer);gradeSaveTimer=null}
  if(gradeSaveInFlight)return gradeSaveInFlight;
+ gradeJournal?.load();
+ if(professorRosterRestoreFailed||gradeJournal?.durableFailed){updateSyncStatus();return false}
  if(!gradeJournal?.rows.size){gradeSavedRevision=gradeEditRevision;return true}
  if(navigator.onLine===false||window.__nataijiOfflineActive){updateSyncStatus();return false}
  const userId=professorUser?.id,journal=gradeJournal;
  gradeSaveInFlight=(async()=>{
   try{
    syncError=null;
-   while(journal.rows.size){
+   if(pendingRoster(userId).length&&!await syncRoster())return false;
+   let checkedMissingStudent=false;
+   while(journal.snapshot().length){
+    if(journal.ready&&!await journal.settled())throw Error('grade_draft_not_committed');
     if(professorUser?.id!==userId||currentUser?.id!==userId||gradeJournal!==journal)throw Object.assign(Error('save_account_changed'),{status:403});
-    const first=journal.snapshot()[0],batch=journal.snapshot().filter(r=>r.assignmentId===first.assignmentId&&r.term===first.term).slice(0,50);
-    const r=await api('/api/professor/assignments/'+encodeURIComponent(first.assignmentId)+'/grades',{method:'PUT',body:JSON.stringify({term:first.term,rows:batch.map(row=>({studentId:row.studentId,...row.value,expected:row.expected}))})});
+    const snapshot=journal.snapshot().filter(hasProfessorGradeTarget);if(!snapshot.length)break;
+    const first=snapshot[0],batch=snapshot.filter(r=>r.assignmentId===first.assignmentId&&r.term===first.term).slice(0,50);
+    let r;
+    try{
+     r=await api('/api/professor/assignments/'+encodeURIComponent(first.assignmentId)+'/grades',{method:'PUT',body:JSON.stringify({term:first.term,compact:true,rows:batch.map(row=>({studentId:row.studentId,...row.value,expected:row.expected}))})});
+    }catch(error){
+     if(error.code!=='professor_student_not_found'||checkedMissingStudent)throw error;
+     checkedMissingStudent=true;
+     await refreshProfile(false);
+     if(batch.every(hasProfessorGradeTarget))throw error;
+     if(currentView.startsWith('grade:')||currentView.startsWith('class:'))renderCurrent();
+     continue;
+    }
     if(!r?.ok||r.verified!==true||r.assignmentId!==first.assignmentId||r.rowCount!==batch.length)throw Error('professor_grade_verification_failed');
     if(professorUser?.id!==userId||currentUser?.id!==userId||gradeJournal!==journal)throw Object.assign(Error('save_account_changed'),{status:403});
     for(const row of batch){
@@ -311,11 +572,15 @@ async function flushGradeAutosave(){
      const record=r.marks[row.studentId].terms[String(row.term)];
      for(const p of [confirmedProfile,profile]){p.marks[row.assignmentId]=p.marks[row.assignmentId]||{};const m=p.marks[row.assignmentId][row.studentId]||(p.marks[row.assignmentId][row.studentId]={terms:{}});m.terms=m.terms||{};m.terms[String(row.term)]=structuredClone(record)}
     }
-    journal.ack(batch);cacheVerifiedProfessorProfile();overlayDrafts();updateSyncStatus()
+    journal.ack(batch);if(journal.ready&&!await journal.settled())throw Error('grade_draft_ack_not_committed');
+    cacheVerifiedProfessorProfile();overlayDrafts();updateSyncStatus()
    }
    syncRetry=0;gradeSavedRevision=gradeEditRevision;return true
   }catch(error){
    syncError=error;
+   if(error.status===401&&professorUser?.id===userId&&currentUser?.id===userId&&gradeJournal===journal){
+    window.nataijiRecheckExpiredSession?.();
+   }
    if(!error.status||error.status>=500||error.status===429){
     const delay=Math.min(60000,5000*2**Math.min(syncRetry++,4));
     gradeSaveTimer=setTimeout(()=>{gradeSaveTimer=null;if(document.visibilityState!=='hidden')void flushGradeAutosave()},delay)
@@ -326,7 +591,7 @@ async function flushGradeAutosave(){
 }
 async function forceProfessorGradeSave(){stageGradeDraft();return flushGradeAutosave()}
 function exportProfessorBackup(){
- const data={format:'nataiji-professor-backup',version:1,createdAt:new Date().toISOString(),userId:professorUser?.id,profile:structuredClone(profile),drafts:gradeJournal?.snapshot()||[]};
+ const data={format:'nataiji-professor-backup',version:1,rosterOperations:pendingRoster().map(({key,...operation})=>operation),createdAt:new Date().toISOString(),userId:professorUser?.id,profile:structuredClone(profile),drafts:gradeJournal?.snapshot()||[]};
  const blob=new Blob([JSON.stringify(data,null,2)],{type:'application/json'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='Nataiji-backup-'+new Date().toISOString().slice(0,10)+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)
 }
 function reviewGradeDrafts(asPage=false){
@@ -362,10 +627,15 @@ function reviewGradeDrafts(asPage=false){
  q('#profImportDrafts',m.wrap).onchange=async e=>{const file=e.target.files?.[0],msg=q('#profImportMessage',m.wrap);if(!file)return;try{if(file.size>1024*1024)throw Error('too_large');const data=JSON.parse(await file.text());if(data.format!=='nataiji-professor-backup'||data.version!==1||data.userId!==professorUser?.id||!Array.isArray(data.drafts))throw Error('invalid_backup');const valid=v=>v===''||v==='ABSENT'||(Number.isFinite(Number(v))&&Number(v)>=0&&Number(v)<=20);for(const r of data.drafts){const a=profile.assignments.find(x=>String(x.id)===r.assignmentId),cls=a&&classById(a.classId);if(!cls?.students?.some(x=>String(x.id)===r.studentId)||![1,2,3].includes(r.term)||!r.value||!valid(r.value.test)||!valid(r.value.exam))throw Error('invalid_backup')}if(!data.drafts.length){msg.textContent=tr('هذه النسخة لا تحتوي على مسودات غير متزامنة.','Cette sauvegarde ne contient aucun brouillon en attente.');return}if(!confirm(tr('استرجاع '+data.drafts.length+' مسودة إلى هذا الجهاز؟ ستُراجع أي اختلافات مع الخادم قبل الحفظ.','Restaurer '+data.drafts.length+' brouillon(s) sur cet appareil ? Les conflits seront vérifiés avant l’enregistrement.')))return;for(const r of data.drafts)gradeJournal.stage(r,r.studentId,r.expected||draftPair(confirmedProfile.marks?.[r.assignmentId]?.[r.studentId]?.terms?.[String(r.term)]),r.value);overlayDrafts();m.close();renderCurrent();void flushGradeAutosave()}catch{msg.textContent=tr('تعذر الاسترجاع. استخدم نسخة سليمة لهذا الحساب ولأقسامه الحالية، بحجم أقل من 1 ميغابايت.','Restauration impossible. Utilisez une sauvegarde valide de ce compte et de ses classes actuelles, inférieure à 1 Mo.')}};
  for(const kind of ['server','local'])qa('[data-draft-'+kind+']',m.wrap).forEach(b=>b.onclick=()=>{const c=conflicts[Number(b.dataset[kind==='server'?'draftServer':'draftLocal'])],row=rows.find(r=>r.studentId===c.studentId);gradeJournal.resolve(row,c.current,kind==='server');const cm=confirmedProfile.marks[row.assignmentId]||(confirmedProfile.marks[row.assignmentId]={}),cr=cm[row.studentId]||(cm[row.studentId]={terms:{}});cr.terms=cr.terms||{};cr.terms[String(row.term)]={tests:[c.current.test],exam:c.current.exam};if(kind==='server'){const mark=marksFor(row.assignmentId)[row.studentId];ensureProfessorTerm(mark,row.term).tests[0]=c.current.test;mark.terms[String(row.term)].exam=c.current.exam}syncError=null;m.close();renderCurrent();void flushGradeAutosave()})
 }
-document.addEventListener?.('visibilitychange',()=>{if(document.visibilityState==='visible'&&professorUser&&gradeJournal?.rows.size)void flushGradeAutosave()});
+document.addEventListener?.('visibilitychange',()=>{if(document.visibilityState==='visible'&&professorUser)void syncRoster().then(()=>flushGradeAutosave())});
 window.addEventListener('offline',updateSyncStatus);
-window.addEventListener('online',()=>{updateSyncStatus();if(professorUser)void flushGradeAutosave()});
-window.addEventListener('beforeunload',e=>{if(gradeJournal?.rows.size&&!gradeJournal.available){e.preventDefault();e.returnValue=''}});
+window.addEventListener('online',()=>{updateSyncStatus();if(professorUser)void syncRoster().then(()=>flushGradeAutosave())});
+window.addEventListener('storage',e=>{
+ if(!professorUser||!e.key)return;
+ if(e.key.startsWith(rosterPrefix())){applyLocalRoster();updateSyncStatus();return}
+ if(gradeJournal&&(e.key===gradeJournal.key||e.key.startsWith(gradeJournal.prefix))){gradeJournal.load();overlayDrafts();updateSyncStatus()}
+});
+window.addEventListener('beforeunload',e=>{if(gradeJournal?.rows.size&&(!gradeJournal.available||gradeJournal.committing)){e.preventDefault();e.returnValue=''}});
 function toggleLanguage(){const next=fr()?'ar':'fr';localStorage.setItem('nataiji-lang',next);syncProfessorLanguage();renderCurrent()}
 
 function topbar(title='',subtitle='',home=false){
@@ -382,7 +652,10 @@ function topbar(title='',subtitle='',home=false){
  </header><section class="prof-sync-status" id="profSyncStatus" role="status" aria-live="polite"><span data-sync-text></span><div><button id="profSyncRetry" type="button" hidden>${tr('مزامنة','Synchroniser')}</button><button id="profSyncReview" type="button" hidden>${tr('مراجعة','Vérifier')}</button></div></section>`
 }
 function bindTop(el){
- updateSyncStatus();q('#profSyncRetry',el)?.addEventListener('click',()=>void flushGradeAutosave());q('#profSyncReview',el)?.addEventListener('click',reviewGradeDrafts);
+ updateSyncStatus();q('#profSyncRetry',el)?.addEventListener('click',async()=>{
+  if((professorRosterRestoreFailed||!gradeJournal?.available)&&!await retryProfessorLocalStorage())return;
+  await syncRoster();await flushGradeAutosave();
+ });q('#profSyncReview',el)?.addEventListener('click',()=>rosterError?void reviewRosterDraft():reviewGradeDrafts());
  const menu=q('#profUtilityMenu',el),toggle=q('#profUtilityToggle',el);
  toggle?.addEventListener('click',()=>menu?.classList.toggle('open'));
  q('#profLang',el)?.addEventListener('click',async()=>{await flushGradeAutosave();toggleLanguage()});
@@ -799,7 +1072,7 @@ function openProfessorDeleteAccount(){
  q('#profDeleteAccountNow',m.wrap).onclick=async()=>{
   const password=q('#profDeletePassword',m.wrap).value,confirm=q('#profDeleteConfirm',m.wrap).value.trim(),msg=q('.professor-msg',m.wrap),btn=q('#profDeleteAccountNow',m.wrap);
   if(!password||!confirm){msg.textContent=tr('أدخل كلمة المرور وكلمة التأكيد.','Saisissez le mot de passe et la confirmation.');return}
-  btn.disabled=true;try{await api('/api/account',{method:'DELETE',body:JSON.stringify({password,confirm})});gradeJournal?.clear();window.nataijiClearSchoolGradeDrafts?.(currentUser?.id);localStorage.removeItem('nataiji-data');localStorage.removeItem('nataiji-active-user');location.reload()}catch(e){msg.textContent=e.code==='bad_password'?tr('كلمة المرور غير صحيحة.','Mot de passe incorrect.'):tr('تعذر حذف الحساب. تحقق من كلمة التأكيد ثم أعد المحاولة.','Impossible de supprimer le compte. Vérifiez la confirmation puis réessayez.')}finally{btn.disabled=false}
+  btn.disabled=true;try{await api('/api/account',{method:'DELETE',body:JSON.stringify({password,confirm})});gradeJournal?.clear();await gradeJournal?.settled();await window.nataijiClearSchoolGradeDrafts?.(currentUser?.id);localStorage.removeItem('nataiji-data');localStorage.removeItem('nataiji-active-user');location.reload()}catch(e){msg.textContent=e.code==='bad_password'?tr('كلمة المرور غير صحيحة.','Mot de passe incorrect.'):tr('تعذر حذف الحساب. تحقق من كلمة التأكيد ثم أعد المحاولة.','Impossible de supprimer le compte. Vérifiez la confirmation puis réessayez.')}finally{btn.disabled=false}
  }
 }
 
@@ -975,7 +1248,7 @@ async function shareClass(localClassId){
  try{const r=await api('/api/professor/classes/'+encodeURIComponent(localClassId)+'/share',{method:'POST',body:'{}'});profile=normalize(r.profile||profile);await refreshProfile();const code=r.code||linkFor(localClassId)?.joinCode||'';q('.professor-modal-body',m.wrap).innerHTML=`<div class="prof-share-success"><span>🔗</span><h3>${esc(profClass(cls.name))}</h3><p>${tr('أرسل هذا الرمز لكل أستاذ يدرّس نفس القسم. سيظهر لهم نفس التلاميذ، وتُجمع نتائج موادهم تلقائيًا في لائحة واحدة، مع بقاء درجات كل أستاذ مستقلة.','Envoyez ce code à chaque professeur de la même classe. Ils verront les mêmes élèves et les résultats de leurs matières seront regroupés automatiquement dans une seule liste, tout en gardant les notes de chacun indépendantes.')}</p><div class="prof-class-code" dir="ltr">${esc(code)}</div><button class="primary" id="pv2CopyCode">${tr('نسخ الرمز','Copier le code')}</button><small>${professorCount(Number(r.memberCount||1))}</small></div>`;q('#pv2CopyCode',m.wrap).onclick=async()=>{try{await navigator.clipboard.writeText(code);toast(tr('تم نسخ الرمز','Code copié'))}catch{toast(code)}};renderCurrent()}catch{q('.professor-modal-body',m.wrap).innerHTML=`<p class="professor-msg">${tr('تعذر إنشاء رمز الربط','Impossible de créer le code')}</p>`}
 }
 function openClass(id){
- const cls=classById(id);if(!cls)return;currentView='class:'+id;const el=root(),l=linkFor(id),subs=assignmentsForClass(id),canManageRoster=!l||l.role==='owner';
+ const cls=classById(id);if(!cls)return;currentView='class:'+id;const el=root(),l=linkFor(id),canManageRoster=!l||l.role==='owner';
  const studentCards=(cls.students||[]).map((s,i)=>{const names=profStudentNamePair(s),call=Number(s.callNumber)||null,search=[names.ar,names.fr,s.nns,call].join(' ').toLowerCase(),primaryName=fr()?(names.fr||names.ar):(names.ar||names.fr),secondaryName=fr()?(names.ar||names.fr):(names.fr||names.ar),primaryDir=fr()?'ltr':'rtl',secondaryDir=fr()?'rtl':'ltr',nameMode=fr()?'is-fr':'is-ar';return `<article class="prof-student-row prof-student-card" data-prof-student-card data-call="${call??10000+i}" data-name="${esc(String(primaryName||'').toLowerCase())}" data-search="${esc(search)}" data-sex="${esc(s.sex||'')}">
   <div class="prof-student-card-main"><span class="prof-student-number">${esc(call??'—')}</span><div class="prof-student-names ${nameMode}"><b dir="${primaryDir}">${esc(primaryName||'—')}</b><small dir="${secondaryDir}">${esc(secondaryName||'—')}</small></div></div>
   ${canManageRoster?`<footer class="prof-student-actions"><button type="button" class="prof-student-edit" data-edit-student="${esc(s.id)}">${tr('تعديل','Modifier')}</button><button type="button" class="prof-student-delete" data-remove-student="${esc(s.id)}">${tr('حذف','Supprimer')}</button></footer>`:''}
@@ -1007,10 +1280,7 @@ function openClass(id){
  q('#pv2BackClasses',el).onclick=renderClasses;
  if(canManageRoster){
   q('#pv2AddStudent',el).onclick=()=>addStudent(id,()=>openClass(id));
-  q('#pv2ImportStudents',el).onclick=()=>{
-   if(navigator.onLine===false||window.__nataijiOfflineActive){toast(tr('قراءة الصور عبر Gemini تحتاج إلى اتصال بالإنترنت.','La lecture des images via Gemini nécessite une connexion.'));return}
-   importStudents(id)
-  };
+  q('#pv2ImportStudents',el).onclick=()=>importStudents(id);
   q('#pv2CopyPupils',el)?.addEventListener('click',()=>copyProfessorPupils(id));
   q('#pv2RepairCalls',el)?.addEventListener('click',()=>repairProfessorCalls(id));
  }
@@ -1029,7 +1299,14 @@ function openClass(id){
   q('#profRosterEmpty',el).hidden=shown>0;
  };
  search.oninput=sort.onchange=sex.onchange=applyRosterView;applyRosterView();
- if(canManageRoster){qa('[data-edit-student]',el).forEach(b=>b.onclick=()=>editStudent(id,b.dataset.editStudent,()=>openClass(id)));qa('[data-remove-student]',el).forEach(b=>b.onclick=async()=>{const sid=b.dataset.removeStudent;if(!confirm(tr('حذف هذا التلميذ من القسم الموحد؟ سيختفي من قائمة جميع الأساتذة المرتبطين.','Supprimer cet élève de la classe unifiée ? Il disparaîtra de la liste de tous les professeurs liés.')))return;cls.students=cls.students.filter(s=>s.id!==sid);for(const a of subs)delete profile.marks?.[a.id]?.[sid];await saveProfile(tr('تم تحديث قائمة القسم الموحدة','Liste unifiée mise à jour'));openClass(id)})}
+ if(canManageRoster){qa('[data-edit-student]',el).forEach(b=>b.onclick=()=>editStudent(id,b.dataset.editStudent,()=>openClass(id)));qa('[data-remove-student]',el).forEach(button=>button.onclick=async()=>{
+  const studentId=button.dataset.removeStudent;
+  const confirmed=confirm(tr('حذف هذا التلميذ وإعادة ترقيم القائمة؟','Supprimer cet élève et renuméroter la liste ?'));
+  if(!confirmed||!classById(id)?.students.some(student=>student.id===studentId))return;
+  button.disabled=true;
+  try{if(await enqueueProfessorRemoval(id,studentId)&&currentView==='class:'+id)openClass(id)}
+  catch{button.disabled=false;toast(tr('تعذر حفظ الحذف على الجهاز. بقي التلميذ في القائمة.','La suppression locale a échoué. L’élève reste dans la liste.'))}
+ })}
 }
 function duplicatedProfessorCalls(cls){
  const used=new Set();let repeated=0;
@@ -1077,7 +1354,7 @@ async function copyProfessorPupils(classId){
   const snapshot=structuredClone(profile);
   for(const st of src.students||[]){
    if(!selected.has(st.id))continue;
-   if(names.has(normalizeName(st.name))||st.nns&&nns.has(String(st.nns)))continue;
+   if(st.nns?nns.has(String(st.nns)):names.has(normalizeName(st.name)))continue;
    if((dest.students?.length||0)+added.length>=800){msg.textContent=tr('القسم الجديد مكتمل (800 تلميذ).','Classe complète (800 élèves).');return}
    added.push(st);names.add(normalizeName(st.name));if(st.nns)nns.add(String(st.nns))
   }
@@ -1090,44 +1367,43 @@ async function copyProfessorPupils(classId){
  };
 }
 function nextProfessorCallNumber(cls){
- const used=new Set((cls?.students||[]).map(s=>Number(s?.callNumber)).filter(n=>Number.isInteger(n)&&n>0));let n=1;while(used.has(n))n++;return n
+ return (cls?.students||[]).length+1
 }
 function importStudents(classId){
- const cls=classById(classId),link=linkFor(classId);if(!cls||(link&&link.role!=='owner'))return;
- let pendingContacts=null;
- window.nataijiStudentImport.open({toAr:profNameAr,toFr:profNameFr,onSave:async rows=>{
+ const cls=classById(classId),link=linkFor(classId),userId=professorUser?.id;
+ if(!cls||!userId||(link&&link.role!=='owner'))return;
+ const scope=JSON.stringify(['professor',userId,classId]);
+ window.nataijiStudentImport.open({scope,nextCall:()=>reserveImportCallNumbers(classById(classId)?.students.map(student=>student.callNumber)),onSave:async (rows,{batchId,remainder})=>{
+  if(professorUser?.id!==userId||currentUser?.id!==userId)throw Error(tr('تحقق من الحساب أولًا','Vérifiez votre compte'));
   if(currentView!=='class:'+classId)throw Error(tr('أعد فتح القسم','Rouvrez la classe'));
-  if(pendingContacts===null){
-   const snapshot=structuredClone(profile),known=new Set(cls.students.map(s=>String(s.name).trim().normalize('NFKC').toLowerCase())),usedNns=new Set(cls.students.map(s=>String(s.nns||'').trim()).filter(Boolean)),fresh=[];
-   for(const row of rows){
-    const key=row.name.normalize('NFKC').toLowerCase();if(known.has(key))continue;
-    const nns=String(row.nns||'').trim();
-    if(nns&&usedNns.has(nns))throw Error(tr('هناك رقم مدرسي مكرر؛ راجعه قبل الاستيراد','Un identifiant scolaire est déjà utilisé. Vérifiez les données.'));
-    if(nns)usedNns.add(nns);known.add(key);fresh.push(row)
-   }
-   if(!fresh.length)throw Error(tr('الأسماء موجودة بالفعل في القسم','Ces noms existent déjà dans la classe'));
-   if(cls.students.length+fresh.length>800)throw Error(tr('الحد الأقصى للقسم 800 تلميذ','Maximum 800 élèves par classe'));
-   const contacts=[];
-   for(const row of fresh){
-    const callNumber=nextProfessorCallNumber(cls),student={id:uid(),name:row.name,nameFr:row.nameFr,nns:String(row.nns||'').trim(),sex:row.sex||'',birthDate:row.birthDate||'',callNumber};
-    cls.students.push(student);
-    if(row.phone&&row.guardianConsent)contacts.push({studentKey:student.id,phone:row.phone});
-   }
-   try{await saveProfile(tr('تم استيراد التلاميذ','Élèves importés'))}
-   catch(err){profile=normalize(snapshot);throw err}
-   pendingContacts=contacts;
+  const existing=classById(classId).students;
+  const usedNns=new Set(existing.map(s=>String(s.nns||'').trim()).filter(Boolean));
+  const usedCalls=new Set(existing.map(s=>Number(s.callNumber)));
+  if(existing.length+rows.length>800)throw Error(tr('الحد الأقصى للقسم 800 تلميذ','Maximum 800 élèves par classe'));
+  const contacts=[],changes=[];
+  let callNumber=1;
+  for(const row of rows){
+   const nns=String(row.nns||'').trim();
+   if(nns&&usedNns.has(nns))throw Error(tr('هناك رقم مدرسي مكرر؛ راجعه قبل الاستيراد','Un identifiant scolaire est déjà utilisé. Vérifiez les données.'));
+   if(nns)usedNns.add(nns);
+   while(usedCalls.has(callNumber))callNumber++;
+   const student={id:row.id,name:row.name,nameFr:row.nameFr,nns,sex:row.sex||'',birthDate:row.birthDate||'',callNumber,sourceName:row.sourceName};
+   usedCalls.add(callNumber++);
+   changes.push({student,expected:null,autoCall:true});
+   if(row.phone&&row.guardianConsent)contacts.push({studentKey:student.id,phone:row.phone});
   }
-  // Retry only unsaved guardian contacts; never duplicate students after a partial failure.
-  const failed=[];
-  for(const contact of pendingContacts){
-   try{await api('/api/family/contacts',{method:'PUT',body:JSON.stringify({classId,studentKey:contact.studentKey,phone:contact.phone,consent:true})})}
-   catch{failed.push(contact)}
+  const key=rosterPrefix(userId)+batchId,count=rows.length;
+  const operation={key,classId,count,ids:rows.map(row=>row.id),changes,contacts,createdAt:Math.max(Date.now(),(pendingRoster().at(-1)?.createdAt||0)+1)};
+  const receipt=await window.NataijiImportStore.commit(scope,operation,remainder);
+  if(professorUser?.id===userId&&currentUser?.id===userId){
+   applyLocalRoster();updateSyncStatus();
+   if(currentView==='class:'+classId)openClass(classId);
+   void syncRoster().then(()=>flushGradeAutosave());
   }
-  pendingContacts=failed;
-  if(failed.length)throw Error(tr('تم حفظ التلاميذ، لكن تعذر حفظ '+failed.length+' رقم ولي أمر. اضغط حفظ مجددًا لإعادة المحاولة دون تكرار التلاميذ.','Élèves enregistrés, mais '+failed.length+' contact(s) parent non enregistrés. Réessayez sans créer de doublons.'));
-  openClass(classId)
+  return receipt;
  }});
 }
+
 function addStudent(classId,onDone){return studentEditor(classId,'',onDone)}
 function editStudent(classId,studentId,onDone){return studentEditor(classId,studentId,onDone)}
 function studentEditor(classId,studentId,onDone){
@@ -1147,7 +1423,7 @@ function studentEditor(classId,studentId,onDone){
     <p id="pv2GuardianStatus" class="prof-student-family-status" role="status" aria-live="polite"></p>
   </section>
   <label class="prof-student-field"><b>NNS / الرقم المدرسي</b><span class="prof-field-optional">Facultatif / اختياري — يمكن تركه فارغًا</span><input id="pv2StudentNns" maxlength="80" dir="ltr" autocomplete="off" value="${esc(existing?.nns||'')}"></label>
-  <label class="prof-student-field"><b>N° d’appel / رقم النداء</b><input id="pv2StudentCall" type="number" inputmode="numeric" min="1" max="9999" step="1" value="${esc(nextCall)}" dir="ltr"><small>رقم ثابت بعد الحفظ وقابل للتعديل يدويًا / Numéro modifiable manuellement.</small></label>
+  <label class="prof-student-field"><b>N° d’appel / رقم النداء</b><input id="pv2StudentCall" type="number" inputmode="numeric" min="1" max="9999" step="1" value="${esc(existing?.callNumber||'')}" placeholder="${esc(nextCall)}" dir="ltr"><small>اتركه فارغًا للإضافة في النهاية / Laisser vide pour ajouter à la fin. يحدد موضع التلميذ وتُزاح الأرقام الأخرى تلقائيًا / Position de l’élève, les autres numéros sont décalés automatiquement.</small></label>
   <label class="prof-student-field"><b>Sexe / الجنس</b><select id="pv2StudentSex"><option value="male" ${existing?.sex==='male'?'selected':''}>Garçon / ذكر</option><option value="female" ${existing?.sex==='female'?'selected':''}>Fille / أنثى</option></select></label>
   <label class="prof-student-field"><b>Date de naissance / تاريخ الميلاد</b><span class="prof-field-optional">Facultatif / اختياري — يمكن تركه فارغًا</span><input id="pv2StudentBirthDate" type="date" dir="ltr" value="${esc(existing?.birthDate||'')}"></label>
   <div class="prof-student-save-row"><button class="primary" id="pv2StudentSave">${existing?'Enregistrer les modifications / حفظ التعديلات':'Enregistrer / حفظ'}</button></div>
@@ -1184,23 +1460,19 @@ function studentEditor(classId,studentId,onDone){
  ar.addEventListener('blur',()=>{if(!frenchManual&&ar.value.trim()){syncing=true;frInput.value=profNameFr(ar.value);syncing=false}});
  frInput.addEventListener('blur',()=>{if(!arManual&&frInput.value.trim()){syncing=true;ar.value=profNameAr(frInput.value);syncing=false}});
  q('#pv2StudentSave',m.wrap).onclick=async()=>{
-  let {name,nameFr}=resolvedNames();const nns=q('#pv2StudentNns',m.wrap).value.trim(),callNumber=Number(q('#pv2StudentCall',m.wrap).value),sex=q('#pv2StudentSex',m.wrap).value,birthDate=q('#pv2StudentBirthDate',m.wrap).value.trim(),msg=q('.professor-msg',m.wrap);
+  let {name,nameFr}=resolvedNames();const nns=q('#pv2StudentNns',m.wrap).value.trim(),callNumber=Number(q('#pv2StudentCall',m.wrap).value.trim()||existing?.callNumber||nextProfessorCallNumber(cls)),sex=q('#pv2StudentSex',m.wrap).value,birthDate=q('#pv2StudentBirthDate',m.wrap).value.trim(),msg=q('.professor-msg',m.wrap);
   if(!name&&!nameFr){msg.textContent='اكتب الاسم الكامل بالعربية أو الفرنسية / Saisissez le nom complet en arabe ou en français';return}
   if(nns&&cls.students.some(s=>String(s.id)!==String(existing?.id||'')&&String(s.nns||'')===nns)){msg.textContent='هذا NNS موجود في القسم / Ce NNS existe déjà dans la classe';return}
   if(!Number.isInteger(callNumber)||callNumber<1||callNumber>9999){msg.textContent='رقم النداء غير صحيح / Numéro d’appel invalide';return}
-  if(Number(existing?.callNumber)!==callNumber&&cls.students.some(s=>String(s.id)!==String(existing?.id||'')&&Number(s.callNumber)===callNumber)){msg.textContent='رقم النداء مستخدم بالفعل / Ce numéro d’appel est déjà utilisé';return}
   const phoneRaw=q('#pv2GuardianPhone',m.wrap).value.trim(),guardianConsent=q('#pv2GuardianConsent',m.wrap).checked;
   if(phoneRaw&&!guardianConsent){msg.textContent='يلزم تأكيد موافقة ولي الأمر / Accord du parent obligatoire';return}
   const phoneDigits=phoneRaw.replace(/[^0-9]/g,'').replace(/^00/,'');
   if(phoneRaw&&!/^[0-9]{8}$/.test(phoneDigits)&&!/^222[0-9]{8}$/.test(phoneDigits)){msg.textContent='رقم واتساب غير صحيح / Numéro WhatsApp invalide';return}
-  const snapshot=structuredClone(profile),payload={id:existing?.id||uid(),name:name||profNameAr(nameFr),nameFr:nameFr||profNameFr(name),nns,callNumber,sex:['male','female'].includes(sex)?sex:'',birthDate};
-  if(existing)Object.assign(existing,payload);else cls.students.push(payload);
-  try{await saveProfile(existing?tr('تم تعديل التلميذ','Élève modifié'):tr('تمت إضافة التلميذ','Élève ajouté'))}
-  catch{profile=normalize(snapshot);msg.textContent=existing?'تعذر حفظ التعديلات على الخادم / Impossible d’enregistrer les modifications':'تعذر تثبيت الطالب على الخادم — لم يتم الحفظ / Impossible d’enregistrer l’élève sur le serveur';return}
-  if(phoneRaw){
-   try{await api('/api/family/contacts',{method:'PUT',body:JSON.stringify({classId,studentKey:payload.id,phone:phoneDigits,consent:true})})}
-   catch{msg.textContent='تم حفظ التلميذ، لكن لم يُحفظ رقم ولي الأمر. أعد المحاولة أو سجله من قسم المراسلات / Élève enregistré, numéro parent non enregistré';return}
-  }
+  const payload={id:existing?.id||uid(),name:name||profNameAr(nameFr),nameFr:nameFr||profNameFr(name),nns,callNumber,sex:['male','female'].includes(sex)?sex:'',birthDate};
+  try{
+   if(existing?.sourceName)payload.sourceName=existing.sourceName;
+   await enqueueRoster(classId,[{student:payload,expected:existing||null,autoCall:!existing&&!q('#pv2StudentCall',m.wrap).value.trim()}],phoneRaw?[{studentKey:payload.id,phone:phoneDigits}]:[]);
+  }catch{msg.textContent=tr('تعذر حفظ التعديل على الجهاز. راجع مساحة التخزين وأعد المحاولة.','Impossible d’enregistrer sur cet appareil. Vérifiez l’espace disponible.');return}
   m.close();onDone?.()
  }
 }
@@ -1223,7 +1495,7 @@ function termAverageLabel(term){return term===1?tr('معدل الفصل الأو
 
 function professorSubjectListRows(a,term){
  const cls=classById(a.classId),marks=marksFor(a.id),students=cls?.students||[],annual=term===3;
- return students.map((s,i)=>{const m=marks[s.id]||{},rec=termRecord(m,term),avg=termResult(m,term),annualAvg=annual?annualSubjectResult(m):null,name=profStudentNamePair(s);return`<tr><td>${esc(s.callNumber||i+1)}</td><td class="name">${dualReportLabel(name.ar||s.name,name.fr||s.name)}${s.nns?`<small dir="ltr">NNS: ${esc(s.nns)}</small>`:''}</td><td>${reportMark(rec.displayTest,s)}</td><td>${reportMark(rec.displayExam,s)}</td><td>${professorReportTermAverage(rec.displayTest,rec.displayExam,avg)}</td>${annual?`<td>${resultText(annualAvg)}</td>`:''}</tr>`}).join('')
+ return students.map((s,i)=>{if(hideProfessorAbsentees()&&localAbsentFromExams([a],s.id,term,annual))return '';const m=marks[s.id]||{},rec=termRecord(m,term),avg=termResult(m,term),annualAvg=annual?annualSubjectResult(m):null,name=profStudentNamePair(s);return`<tr><td>${esc(s.callNumber||i+1)}</td><td class="name">${dualReportLabel(name.ar||s.name,name.fr||s.name)}${s.nns?`<small dir="ltr">NNS: ${esc(s.nns)}</small>`:''}</td><td>${reportMark(rec.displayTest,s)}</td><td>${reportMark(rec.displayExam,s)}</td><td>${professorReportTermAverage(rec.displayTest,rec.displayExam,avg)}</td>${annual?`<td>${resultText(annualAvg)}</td>`:''}</tr>`}).join('')
 }
 function professorSubjectListTable(a,term){
  const annual=term===3,rows=professorSubjectListRows(a,term),avgLabel=term===1?['معدل الفصل الأول','Moyenne du 1er trimestre']:term===2?['معدل الفصل الثاني','Moyenne du 2e trimestre']:['معدل الفصل الثالث','Moyenne du 3e trimestre'];
@@ -1233,7 +1505,7 @@ function professorMySubjectsTable(classId,term,annual=term===3){
  const cls=classById(classId),assignments=assignmentsForClass(classId),students=cls?.students||[];
  const top=assignments.map(a=>{const subject=profSubjectPair(a.subject,a.subjectKey,cls?.levelCode);return `<th colspan="${annual?4:3}" class="own-subject-group">${dualReportLabel(subject.ar,subject.fr)}<small>×${coefficientOf(a)}</small></th>`}).join('');
  const sub=assignments.map(()=>`<th>${dualReportLabel('اختبار /20','Test /20')}</th><th>${dualReportLabel(term===3?'الامتحان النهائي /20':'الامتحان /20',term===3?'Examen final /20':'Composition /20')}</th><th>${dualReportLabel('معدل الفصل','Moy. trimestre')}</th>${annual?`<th>${dualReportLabel('المعدل العام','Moy. générale')}</th>`:''}`).join('');
- const rows=students.map((student,i)=>{const name=profStudentNamePair(student),cells=assignments.map(a=>{const mark=marksFor(a.id)?.[student.id]||{},rec=termRecord(mark,term),avg=termResult(mark,term),finalAvg=annual?annualSubjectResult(mark):null;return `<td>${reportMark(rec.displayTest,student)}</td><td>${reportMark(rec.displayExam,student)}</td><td>${professorReportTermAverage(rec.displayTest,rec.displayExam,avg)}</td>${annual?`<td>${resultText(finalAvg)}</td>`:''}`}).join('');return `<tr><td>${esc(student.callNumber||i+1)}</td><td class="name">${dualReportLabel(name.ar||student.name,name.fr||student.name)}</td>${cells}</tr>`}).join('');
+ const rows=students.map((student,i)=>{if(hideProfessorAbsentees()&&localAbsentFromExams(assignments,student.id,term,annual))return '';const name=profStudentNamePair(student),cells=assignments.map(a=>{const mark=marksFor(a.id)?.[student.id]||{},rec=termRecord(mark,term),avg=termResult(mark,term),finalAvg=annual?annualSubjectResult(mark):null;return `<td>${reportMark(rec.displayTest,student)}</td><td>${reportMark(rec.displayExam,student)}</td><td>${professorReportTermAverage(rec.displayTest,rec.displayExam,avg)}</td>${annual?`<td>${resultText(finalAvg)}</td>`:''}`}).join('');return `<tr><td>${esc(student.callNumber||i+1)}</td><td class="name">${dualReportLabel(name.ar||student.name,name.fr||student.name)}</td>${cells}</tr>`}).join('');
  const colspan=2+(assignments.length*(annual?4:3));
  return `<table class="result-table professor-my-subjects-table" data-term="${term}"><thead><tr><th rowspan="2">${dualReportLabel('رقم النداء','N°')}</th><th rowspan="2">${dualReportLabel('التلميذ','Élève')}</th>${top}</tr><tr>${sub}</tr></thead><tbody>${rows||`<tr><td colspan="${colspan}">${dualReportLabel('لا يوجد تلاميذ','Aucun élève')}</td></tr>`}</tbody></table>`
 }
@@ -1245,7 +1517,7 @@ function printProfessorMySubjectsList(classId,term,annual=term===3){
  printProfessorDocument(fr()?titleFr:titleAr,body,{className:cls?.name||'',term,subjectCount:assignments.length,titleAr,titleFr,layoutClass,compact:true,landscape})
 }
 async function openMySubjectsList(classId,term=1,annual=term===3){
- if(await flushGradeAutosave())try{await refreshProfile()}catch{toast(tr('تعذر تحديث النتائج من الخادم','Impossible d’actualiser les résultats depuis le serveur'));return}
+ if(navigator.onLine!==false&&!window.__nataijiOfflineActive)await flushGradeAutosave();
  term=Math.max(1,Math.min(3,Number(term)||1));const cls=classById(classId),assignments=assignmentsForClass(classId);if(!cls||!assignments.length)return;const t=professorTermPair(term),table=professorMySubjectsTable(classId,term,annual),title=tr('لائحة موادي','Liste de mes matières');
  const names=assignments.map(a=>profSubject(a.subject)).join(' · ');
  const m=modal(title,`<div class="prof-own-list-preview"><div class="prof-report-meta"><b>${esc(names)}</b><span>${esc(profClass(cls.name))} · ${esc(t.ar)} / ${esc(t.fr)}</span></div><div class="professor-table-wrap">${table}</div><button class="primary" id="pv2PrintMySubjects">🖨 ${tr('طباعة لائحة موادي / PDF','Imprimer mes matières / PDF')}</button></div>`);
@@ -1303,6 +1575,9 @@ function openGrades(id,term=1){
    <details class="prof-grade-tools"><summary>${tr('خيارات المادة','Options de la matière')}</summary><div><button id="pv2ArchiveAssignment">${tr('إزالة من موادي','Retirer de mes matières')}</button><button id="pv2OwnSubjectList">${tr('لائحة مادتي','Liste de ma matière')}</button><button id="pv2EditCoefficient">${tr('المعامل','Coefficient')} ×${coefficient}</button>${canManageRoster?`<button id="pv2AddStudentGrade">+ ${tr('إضافة تلميذ','Ajouter un élève')}</button>`:''}</div></details>${archivedAssignmentsPanel()}
   </section>${nav('grades')}</div>`;
  bindTop(el);bindNav(el);bindCollaborationActions(el);updateSyncStatus();
+ if(gradeJournal?.durableFailed||professorRosterRestoreFailed){
+  qa('.prof-grade-entry-list input,.prof-grade-entry-list button,#pv2SaveGrades',el).forEach(control=>control.disabled=true);
+ }
  q('#pv2BackGrade',el).onclick=async()=>{await flushGradeAutosave();renderClasses()};
  q('#pv2GradeClassSelect',el).onchange=async e=>{const value=e.target.value;await flushGradeAutosave();if(value==='__add_class__'){e.target.value=a.classId;openAssignment('','new',true);return}const next=assignmentsForClass(value)[0];if(next)openGrades(next.id,term);else renderGrades(value,term)};
  q('#pv2GradeSubjectSelect',el).onchange=async e=>{const value=e.target.value;await flushGradeAutosave();if(value==='__add_subject__'){e.target.value=a.id;openAssignment(a.classId,'existing');return}openGrades(value,term)};
@@ -1328,15 +1603,15 @@ function openGrades(id,term=1){
  };
  qa('[data-test-index]',el).forEach(inp=>{
   inp.onfocus=()=>{const sid=inp.dataset.sid,rec=ensureProfessorTerm(marks[sid]||(marks[sid]={terms:{}}),term);if(professorIsAbsent(rec.tests[0]))inp.select()};
-  inp.oninput=()=>{const sid=inp.dataset.sid,k=Number(inp.dataset.testIndex),value=validateProfessorGradeInput(inp);if(value===null)return;marks[sid]=marks[sid]||{terms:{}};const rec=ensureProfessorTerm(marks[sid],term);rec.tests[k]=value;inp.value=professorGradeDisplay(value,studentFor(sid));recalc(sid);syncAssessment(sid,'test');scheduleGradeAutosave(sid)}
+  inp.oninput=()=>{const sid=inp.dataset.sid,k=Number(inp.dataset.testIndex),value=validateProfessorGradeInput(inp);if(value===null)return;marks[sid]=marks[sid]||{terms:{}};const rec=ensureProfessorTerm(marks[sid],term);rec.tests[k]=value;inp.value=professorGradeDisplay(value,studentFor(sid));recalc(sid);syncAssessment(sid,'test');scheduleGradeAutosave(sid,'test')}
  });
  qa('[data-exam]',el).forEach(inp=>{
   inp.onfocus=()=>{const sid=inp.dataset.sid,rec=ensureProfessorTerm(marks[sid]||(marks[sid]={terms:{}}),term);if(professorIsAbsent(rec.exam))inp.select()};
-  inp.oninput=()=>{const sid=inp.dataset.sid,value=validateProfessorGradeInput(inp);if(value===null)return;marks[sid]=marks[sid]||{terms:{}};const rec=ensureProfessorTerm(marks[sid],term);rec.exam=value;inp.value=professorGradeDisplay(value,studentFor(sid));recalc(sid);syncAssessment(sid,'exam');scheduleGradeAutosave(sid)}
+  inp.oninput=()=>{const sid=inp.dataset.sid,value=validateProfessorGradeInput(inp);if(value===null)return;marks[sid]=marks[sid]||{terms:{}};const rec=ensureProfessorTerm(marks[sid],term);rec.exam=value;inp.value=professorGradeDisplay(value,studentFor(sid));recalc(sid);syncAssessment(sid,'exam');scheduleGradeAutosave(sid,'exam')}
  });
  qa('[data-absent-kind]',el).forEach(btn=>btn.onclick=()=>{
   const sid=btn.dataset.sid,kind=btn.dataset.absentKind;marks[sid]=marks[sid]||{terms:{}};const rec=ensureProfessorTerm(marks[sid],term),current=kind==='test'?rec.tests[0]:rec.exam,next=professorIsAbsent(current)?'':'ABSENT';
-  if(kind==='test')rec.tests[0]=next;else rec.exam=next;const inp=kind==='test'?q(`[data-test-index][data-sid="${CSS.escape(sid)}"]`,el):q(`[data-exam][data-sid="${CSS.escape(sid)}"]`,el);if(inp){inp.value=professorGradeDisplay(next,studentFor(sid));inp.setAttribute('aria-invalid','false')}recalc(sid);syncAssessment(sid,kind);scheduleGradeAutosave(sid)
+  if(kind==='test')rec.tests[0]=next;else rec.exam=next;const inp=kind==='test'?q(`[data-test-index][data-sid="${CSS.escape(sid)}"]`,el):q(`[data-exam][data-sid="${CSS.escape(sid)}"]`,el);if(inp){inp.value=professorGradeDisplay(next,studentFor(sid));inp.setAttribute('aria-invalid','false')}recalc(sid);syncAssessment(sid,kind);scheduleGradeAutosave(sid,kind)
  });
  const gradeInputs=qa('[data-test-index],[data-exam]',el);gradeInputs.forEach((inp,i)=>inp.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();if(validateProfessorGradeInput(inp)!==null)gradeInputs[i+1]?.focus()}}));
  q('#pv2SaveGrades',el).onclick=async()=>{const b=q('#pv2SaveGrades',el),fields=qa('.prof-grade-entry-list input,.prof-grade-entry-list button',el);if(!commitVisibleGradeInputs())return;gradeEditRevision++;b.disabled=true;fields.forEach(x=>x.disabled=true);try{const ok=await forceProfessorGradeSave();if(ok){gradeStatus('');toast(tr('تم حفظ جميع النتائج','Toutes les notes sont enregistrées'))}}finally{fields.forEach(x=>x.disabled=false);b.disabled=false}}
@@ -1448,19 +1723,35 @@ function printProfessorDocument(title,body,opts={}){
  const html=`<!doctype html><html lang="ar" dir="ltr"><head><meta charset="utf-8"><title>${esc(windowTitle||title)}</title><style>
  @page{size:${pageSize};margin:${pageMargin}}*{box-sizing:border-box}html,body{margin:0;padding:0;background:#fff;color:#111;font-family:Tahoma,Arial,sans-serif}html,body{width:${landscape?'297mm':'210mm'};min-height:${landscape?'210mm':'297mm'}}body{direction:ltr}.paper{width:100%;max-width:${paperWidth};margin:0 auto;padding:0 3mm;direction:ltr}.official-head{display:grid;grid-template-columns:minmax(0,1fr) 34mm minmax(0,1fr);grid-template-areas:"fr center ar";gap:5mm;align-items:start;width:100%;font-size:8.7pt;line-height:1.34;margin-bottom:3mm}.official-side{min-width:0;display:flex;flex-direction:column;gap:.35mm}.official-fr{grid-area:fr;text-align:left;direction:ltr}.official-ar{grid-area:ar;text-align:right;direction:rtl}.official-strong{font-weight:800}.official-center{grid-area:center;display:flex;flex-direction:column;align-items:center;text-align:center}.basmala{width:100%;font-size:8.7pt;font-weight:800;line-height:1.3;margin:0 0 .8mm;white-space:nowrap;text-align:center;direction:rtl}.official-center img{width:23mm;height:23mm;object-fit:contain}.report-title{display:flex;justify-content:center;align-items:center;gap:4mm;text-align:center;font-size:15.5pt;margin:2mm 0 1.2mm;font-weight:800}.report-title .dual-fr{font-size:.82em}.report-subtitle{text-align:center;font-size:8.5pt;margin:0 0 2mm;color:#333}.report-subtitle .dual-line{display:flex;justify-content:center;gap:3mm}.student-name{display:grid;grid-template-columns:1fr 1fr;gap:0;border:1.2px solid #111;padding:0;margin:.8mm 0 0;font-size:9.6pt}.student-name>span{padding:1.15mm 1.7mm}.student-name>span+span{border-left:1px solid #222}.student-name [dir=rtl]{text-align:right}.student-name [dir=ltr]{text-align:left}.student-info{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0;font-size:7.5pt;margin:0 0 1.2mm;border-left:1.2px solid #111;border-top:0}.student-info .dual-info{display:flex;justify-content:space-between;gap:2mm;border-right:1px solid #222;border-bottom:1px solid #222;padding:.75mm 1mm;min-height:5.2mm}.student-info .dual-info span:last-child{text-align:right}.result-table{width:100%;border-collapse:collapse;table-layout:fixed;font-size:7.4pt;direction:ltr;border:1.25px solid #111}.result-table th,.result-table td{border:1px solid #222;padding:.8mm .55mm;text-align:center;vertical-align:middle}.result-table th{font-weight:800;background:#fff}.result-table thead tr:first-child th{border-top:1.25px solid #111}.result-table tr>*:first-child{border-left:1.25px solid #111}.result-table tr>*:last-child{border-right:1.25px solid #111}.result-table tbody tr:last-child td{border-bottom:1.25px solid #111}.result-table .name{text-align:center;font-weight:700}.result-table .name .dual-ar,.result-table .name .dual-fr,.result-table th .dual-ar,.result-table th .dual-fr{display:block;line-height:1.15}.result-table .name .dual-fr,.result-table th .dual-fr{font-size:.84em;font-weight:600;margin-top:.35mm}.result-table small{font-size:6.4pt}.secondary-bulletin-table{font-size:6.7pt}.secondary-bulletin-table thead th{padding:.7mm .35mm;line-height:1.05}.secondary-bulletin-table .discipline-head{width:20%}.secondary-bulletin-table .assessment-col{width:5.5%}.secondary-bulletin-table .mean-head,.secondary-bulletin-table .coef-head,.secondary-bulletin-table .weighted-head{width:7%}.secondary-bulletin-table .obs-head{width:14%}.secondary-bulletin-table .group-head{font-size:7pt}.secondary-bulletin-table td{padding:.8mm .35mm;height:6.1mm}.secondary-bulletin-table .observation-cell .dual-fr,.secondary-bulletin-table .observation-cell .dual-ar{font-size:.78em}.secondary-bulletin-table[data-term="3"] .discipline-head{width:18%}.secondary-bulletin-table[data-term="3"] .obs-head{width:12%}.secondary-bulletin-table[data-term="3"] .historical-term-head{width:7%}.secondary-bulletin-table[data-term="3"] th,.secondary-bulletin-table[data-term="3"] td{font-size:6.2pt;padding:.65mm .28mm}.secondary-bulletin-table[data-term="3"] .historical-term-cell{font-weight:700;white-space:nowrap}.secondary-summary{display:grid;grid-template-columns:1fr 1.35fr .8fr;gap:0;margin-top:0;border:1.2px solid #111;border-top:0}.secondary-summary>div{display:grid;grid-template-columns:1fr auto;align-items:center;gap:1.5mm;padding:.9mm 1.3mm;border-inline-end:1px solid #222;font-size:7.4pt}.secondary-summary>div:last-child{border-inline-end:0}.secondary-summary b .dual-ar,.secondary-summary b .dual-fr{display:block}.secondary-summary strong{font-size:8.3pt}.secondary-observation{margin-top:0;border:1.2px solid #111;border-top:0;padding:1mm 1.3mm;display:grid;grid-template-columns:auto 1fr 1fr;align-items:center;gap:2mm;min-height:7mm;font-size:7.4pt}.secondary-observation b .dual-ar,.secondary-observation b .dual-fr{display:block}.dual-ar{direction:rtl}.dual-fr{direction:ltr}.summary{display:grid;grid-template-columns:repeat(3,1fr);gap:2mm;margin:2.5mm 0 0;font-size:8.8pt;font-weight:800;text-align:center}.summary span{display:block}.summary .dual-summary{border:1px solid #ddd;padding:1.2mm;border-radius:2mm}.summary .dual-summary .dual-fr{font-size:.82em;margin-top:.4mm}.incomplete{font-size:7.1pt;text-align:center;color:#111;margin:1mm 0;display:grid;gap:.35mm}.official-signatures{display:grid;grid-template-columns:1fr .72fr 1fr;gap:9mm;margin:3.5mm 8mm 0;text-align:center;break-inside:avoid;direction:rtl;align-items:end}.official-signatures>div{display:flex;flex-direction:column;align-items:center;gap:.35mm}.official-signatures b{font-size:8.2pt}.official-signatures span{font-size:6.9pt}.official-signatures small{font-size:6.1pt;font-weight:600}.official-signatures i{display:block;width:30mm;height:4.5mm;margin:auto;border-bottom:1px dotted #444}.official-date-line{align-self:start;padding-top:1.2mm}.official-date-line span{font-weight:700;letter-spacing:.25mm}.stamp-zone{width:22mm;height:9mm;border:1px dashed #777;display:grid!important;place-items:center;font-size:5.8pt;margin:.4mm 0;color:#333}.director-zone i{height:2.5mm}.compact .official-signatures{margin-top:5mm}.compact .report-title{font-size:14pt;margin-top:1.5mm}.few .result-table{font-size:8.8pt}.few .result-table th,.few .result-table td{padding:1.35mm .9mm;height:8mm}.few .official-signatures{margin-top:9mm}.medium .result-table{font-size:7.5pt}.medium .result-table th,.medium .result-table td{padding:.9mm .55mm;height:6.8mm}.dense .result-table{font-size:6.2pt}.dense .result-table th,.dense .result-table td{padding:.45mm .28mm;height:5.5mm}.dense .official-signatures{margin-top:3.5mm}.class-list-doc .result-table{font-size:9pt}.class-list-doc .result-table th,.class-list-doc .result-table td{padding:1.35mm .85mm}.class-list-doc .report-subtitle{font-size:9pt}.professor-own-list-doc .result-table{font-size:8.4pt}.professor-own-list-doc .result-table th,.professor-own-list-doc .result-table td{padding:1.15mm .65mm}.professor-own-list-doc .report-subtitle{font-size:8.6pt;margin-bottom:2mm}.professor-own-list-doc .own-list-annual-note{font-size:7.2pt;text-align:center;margin:2mm 0 0}.professor-own-list-portrait{padding:0 1.5mm}.professor-own-list-portrait .official-head{grid-template-columns:minmax(0,1fr) 31mm minmax(0,1fr);gap:4mm;font-size:9pt;line-height:1.3;margin-bottom:1.5mm}.professor-own-list-portrait .official-center img{width:24mm;height:24mm}.professor-own-list-portrait .basmala{font-size:9pt;margin-bottom:.45mm}.professor-own-list-portrait .report-title{font-size:16pt;margin:.8mm 0 .8mm}.professor-own-list-portrait .report-subtitle{font-size:9pt;margin-bottom:1.4mm}.professor-own-list-portrait .result-table{font-size:8.8pt}.professor-own-list-portrait .result-table th,.professor-own-list-portrait .result-table td{padding:1.35mm .7mm;height:7.6mm}.professor-own-list-portrait .result-table tr>*:first-child{width:7%}.professor-own-list-portrait .result-table tr>*:nth-child(2){width:19%}.professor-own-list-portrait.professor-own-list-1-subject .result-table{font-size:10pt}.professor-own-list-portrait.professor-own-list-1-subject .result-table th,.professor-own-list-portrait.professor-own-list-1-subject .result-table td{padding:1.7mm 1mm;height:8.8mm}.professor-own-list-portrait.professor-own-list-2-subject .result-table{font-size:8.7pt}.professor-own-list-portrait.professor-own-list-2-subject .result-table th,.professor-own-list-portrait.professor-own-list-2-subject .result-table td{padding:1.35mm .6mm}.professor-own-list-portrait .official-signatures{margin-top:7mm}.professor-own-list-portrait .official-signatures b{font-size:8.8pt}.professor-own-list-portrait .official-signatures span{font-size:7.5pt}.professor-own-list-portrait .official-signatures small{font-size:6.8pt}.professor-own-list-portrait .stamp-zone{width:25mm;height:10mm}.professor-own-list-portrait .own-list-annual-note{font-size:8pt;margin-top:2.5mm}.class-list-doc{padding:0 .5mm}.class-list-doc .official-head{grid-template-columns:minmax(0,1fr) 40mm minmax(0,1fr);gap:5.5mm;font-size:10.6pt;line-height:1.32;margin-bottom:2mm}.class-list-doc .official-side{gap:.5mm}.class-list-doc .official-fr{font-size:10.6pt}.class-list-doc .official-ar{font-size:11.5pt;line-height:1.34}.class-list-doc .official-fr .official-strong{font-size:11pt}.class-list-doc .official-ar .official-strong{font-size:11.8pt}.class-list-doc .official-strong{font-weight:800}.class-list-doc .official-center img{width:29mm;height:29mm}.class-list-doc .basmala{font-size:10.8pt}.class-list-doc .report-title{font-size:18.5pt;margin:1mm 0}.class-list-doc .report-subtitle{font-size:10.5pt;margin-bottom:2.2mm}.class-list-doc .collective-meta{display:grid;gap:.7mm}.class-list-doc .collective-meta-row{display:flex;justify-content:center;align-items:center;gap:5mm;flex-wrap:wrap}.class-list-doc .collective-meta-row.ar{font-size:10.8pt}.class-list-doc .collective-meta-row.fr{font-size:9.2pt}.class-list-doc .collective-meta-row span{white-space:nowrap}.class-list-doc .collective-meta-row b{font-weight:800}.class-list-doc .incomplete{font-size:8.4pt;margin:.8mm 0 1.2mm}.class-list-doc .result-table{font-size:10pt}.class-list-doc .result-table th,.class-list-doc .result-table td{padding:1.8mm .55mm;height:9mm}.class-list-doc .collective-class-table .rank-head,.class-list-doc .collective-class-table .rank-cell{width:5.5%;font-weight:800}.class-list-doc .collective-class-table .student-head,.class-list-doc .collective-class-table td.name:nth-child(2){width:21%}.class-list-doc .collective-class-table .average-head{width:8%}.class-list-doc .collective-class-table .appreciation-head,.class-list-doc .collective-class-table .appreciation-cell{width:11.5%}.class-list-doc .collective-class-table th.subject-head{height:39mm;padding:.7mm .15mm;vertical-align:middle}.class-list-doc .collective-class-table .subject-vertical{height:30mm;display:flex;align-items:center;justify-content:center;writing-mode:vertical-rl;text-orientation:mixed;transform:rotate(180deg);font-size:9.2pt;font-weight:800;line-height:1.05;white-space:nowrap;margin:auto}.class-list-doc .collective-class-table th.subject-head b{display:block;font-size:8pt;margin-top:.45mm}.class-list-doc .collective-class-table th.subject-head small{display:block;font-size:6.8pt;margin-top:.25mm}.class-list-doc .collective-class-table{table-layout:fixed;width:100%}.class-list-doc .collective-class-table .student-head,.class-list-doc .collective-class-table td.name:nth-child(2){width:19.5%}.class-list-doc .collective-class-table .average-head{width:7.5%}.class-list-doc .collective-class-table .appreciation-head,.class-list-doc .collective-class-table .appreciation-cell{width:11.5%}.class-list-doc .collective-class-table .edge-vertical-head{height:39mm;padding:.7mm .15mm;vertical-align:middle;overflow:hidden}.class-list-doc .collective-class-table .edge-vertical-label{height:31mm;display:flex;align-items:center;justify-content:center;gap:1.2mm;writing-mode:vertical-rl;text-orientation:mixed;transform:rotate(180deg);margin:auto;white-space:nowrap;overflow:hidden}.class-list-doc .collective-class-table .edge-vertical-label b{font-size:9.3pt;line-height:1;font-weight:800}.class-list-doc .collective-class-table .edge-vertical-label small{font-size:6.7pt;line-height:1;font-weight:650}.class-list-doc .collective-class-table .appreciation-cell{padding-inline:.7mm;white-space:normal;overflow-wrap:anywhere;word-break:normal;line-height:1.12}.class-list-doc .collective-class-table .appreciation-cell .dual-ar,.class-list-doc .collective-class-table .appreciation-cell .dual-fr{white-space:normal;overflow-wrap:anywhere}.class-list-doc .collective-class-table td.subject-value{padding-inline:.22mm;font-size:9pt;font-weight:700;white-space:nowrap;overflow:hidden}.class-list-doc .collective-class-table td.general-value{font-weight:800;white-space:nowrap}.class-list-doc .collective-class-table .collective-absent{display:grid;place-items:center;gap:.15mm;line-height:1}.class-list-doc .collective-class-table .collective-absent b{font-size:7.8pt;line-height:1;font-weight:800}.class-list-doc .collective-class-table .collective-absent small{font-size:5.7pt;line-height:1;color:#444}.class-list-doc.class-list-students-few .collective-class-table td.subject-value{font-size:9.8pt}.class-list-doc.class-list-students-medium .collective-class-table td.subject-value{font-size:8.8pt}.class-list-doc.class-list-students-many .collective-class-table td.subject-value{font-size:7.7pt}.class-list-doc .official-signatures{margin-top:6mm}.class-list-doc .official-signatures b{font-size:11pt}.class-list-doc .official-signatures span{font-size:9.1pt}.class-list-doc .official-signatures small{font-size:8.2pt}.class-list-doc .official-signatures i{width:34mm;height:5.5mm}.class-list-doc .official-date-line{padding-top:.6mm}.class-list-doc .official-date-line span{font-size:9.3pt;letter-spacing:.15mm}.class-list-doc.class-list-students-few .result-table{font-size:12.5pt}.class-list-doc.class-list-students-few .result-table th,.class-list-doc.class-list-students-few .result-table td{padding:2.8mm .5mm;height:14mm}.class-list-doc.class-list-students-few .collective-class-table th:not(.subject-head) b{font-size:11.8pt}.class-list-doc.class-list-students-few .collective-class-table .subject-vertical{font-size:9.6pt}.class-list-doc.class-list-students-few .collective-class-table th.subject-head b{font-size:8.1pt}.class-list-doc.class-list-students-few .collective-class-table th.subject-head small{font-size:6.9pt}.class-list-doc.class-list-students-few .collective-class-table td.name{font-size:11.5pt;line-height:1.22}.class-list-doc.class-list-students-few .rank-cell{font-size:14pt}.class-list-doc.class-list-students-medium .result-table{font-size:9.7pt}.class-list-doc.class-list-students-medium .result-table th,.class-list-doc.class-list-students-medium .result-table td{padding:1.65mm .65mm;height:8mm}.class-list-doc.class-list-students-many .result-table{font-size:8.2pt}.class-list-doc.class-list-students-many .result-table th,.class-list-doc.class-list-students-many .result-table td{padding:1mm .45mm;height:6.2mm}.official-student-bulletin-doc{padding:0 .5mm}.official-student-bulletin-doc .official-head{grid-template-columns:minmax(0,1fr) 42mm minmax(0,1fr);gap:6mm;font-size:10.8pt;line-height:1.35;margin-bottom:2.8mm}.official-student-bulletin-doc .official-side{gap:.55mm}.official-student-bulletin-doc .official-fr{font-size:10.8pt}.official-student-bulletin-doc .official-ar{font-size:11.7pt;line-height:1.36}.official-student-bulletin-doc .official-fr .official-strong{font-size:11.4pt}.official-student-bulletin-doc .official-ar .official-strong{font-size:12pt}.official-student-bulletin-doc .official-strong{font-weight:800}.official-student-bulletin-doc .official-center img{width:31mm;height:31mm}.official-student-bulletin-doc .basmala{font-size:11pt;margin-bottom:.8mm}.official-student-bulletin-doc .report-title{font-size:19pt;margin:1.3mm 0 2mm}.official-student-bulletin-doc .student-name{font-size:12.2pt;margin-top:.8mm;font-weight:700}.official-student-bulletin-doc .student-name>span{padding:1.8mm 2mm}.official-student-bulletin-doc .student-name b{font-size:11pt}.official-student-bulletin-doc .student-info{font-size:9.3pt;margin-bottom:2mm}.official-student-bulletin-doc .student-info .dual-info{padding:1.15mm 1.35mm;min-height:6.8mm}.official-student-bulletin-doc .student-info b{font-size:9.5pt}.official-student-bulletin-doc .secondary-bulletin-table{font-size:9.5pt;border-width:1.35px}.official-student-bulletin-doc .secondary-bulletin-table th{padding:1.2mm .42mm;line-height:1.12}.official-student-bulletin-doc .secondary-bulletin-table td{padding:1.12mm .45mm;height:8.4mm;font-size:9.4pt}.official-student-bulletin-doc .secondary-bulletin-table td:not(.name):not(.observation-cell){font-size:10.1pt;font-weight:700}.official-student-bulletin-doc .secondary-bulletin-table .discipline-head{width:28%}.official-student-bulletin-doc .secondary-bulletin-table .test-head,.official-student-bulletin-doc .secondary-bulletin-table .test-cell{width:9%}.official-student-bulletin-doc .secondary-bulletin-table .assessment-col,.official-student-bulletin-doc .secondary-bulletin-table .assessment-cell{width:9%}.official-student-bulletin-doc .secondary-bulletin-table .mean-head,.official-student-bulletin-doc .secondary-bulletin-table .mean-cell{width:11%}.official-student-bulletin-doc .secondary-bulletin-table .coef-head,.official-student-bulletin-doc .secondary-bulletin-table .coef-cell{width:6%}.official-student-bulletin-doc .secondary-bulletin-table .weighted-head,.official-student-bulletin-doc .secondary-bulletin-table .weighted-cell{width:11%}.official-student-bulletin-doc .secondary-bulletin-table .obs-head,.official-student-bulletin-doc .secondary-bulletin-table .observation-cell{width:25%}.official-student-bulletin-doc .secondary-bulletin-table[data-term="3"] .discipline-head{width:24%}.official-student-bulletin-doc .secondary-bulletin-table[data-term="3"] .test-head,.official-student-bulletin-doc .secondary-bulletin-table[data-term="3"] .test-cell{width:8%}.official-student-bulletin-doc .secondary-bulletin-table[data-term="3"] .assessment-col,.official-student-bulletin-doc .secondary-bulletin-table[data-term="3"] .assessment-cell{width:8%}.official-student-bulletin-doc .secondary-bulletin-table[data-term="3"] .mean-head,.official-student-bulletin-doc .secondary-bulletin-table[data-term="3"] .mean-cell{width:9%}.official-student-bulletin-doc .secondary-bulletin-table[data-term="3"] .coef-head,.official-student-bulletin-doc .secondary-bulletin-table[data-term="3"] .coef-cell{width:6%}.official-student-bulletin-doc .secondary-bulletin-table[data-term="3"] .weighted-head,.official-student-bulletin-doc .secondary-bulletin-table[data-term="3"] .weighted-cell{width:9%}.official-student-bulletin-doc .secondary-bulletin-table[data-term="3"] .obs-head,.official-student-bulletin-doc .secondary-bulletin-table[data-term="3"] .observation-cell{width:26%}.official-student-bulletin-doc .secondary-bulletin-table .name .dual-ar{font-size:9.8pt;font-weight:800;line-height:1.14}.official-student-bulletin-doc .secondary-bulletin-table .name .dual-fr{font-size:8.4pt;font-weight:700;line-height:1.1}.official-student-bulletin-doc .secondary-bulletin-table th .dual-ar{font-size:8.7pt;font-weight:800;line-height:1.14}.official-student-bulletin-doc .secondary-bulletin-table th .dual-fr{font-size:7.4pt;font-weight:700;line-height:1.1;margin-top:.35mm}.official-student-bulletin-doc .secondary-bulletin-table .observation-cell{white-space:normal;overflow-wrap:anywhere;word-break:normal;line-height:1.16;padding:1mm .7mm}.official-student-bulletin-doc .secondary-bulletin-table .observation-cell .dual-ar{display:block;font-size:9.3pt;font-weight:800;line-height:1.16}.official-student-bulletin-doc .secondary-bulletin-table .observation-cell .dual-fr{display:block;font-size:8pt;font-weight:700;line-height:1.12;margin-top:.35mm}.official-student-bulletin-doc .official-bulletin-summary{display:grid;grid-template-columns:1fr 1.2fr .72fr 1.28fr;border:1.35px solid #111;border-top:0}.official-student-bulletin-doc .official-bulletin-summary>div{min-height:14mm;padding:1.7mm 1.2mm;border-inline-end:1px solid #222;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1mm;text-align:center;overflow:hidden}.official-student-bulletin-doc .official-bulletin-summary>div:last-child{border-inline-end:0}.official-student-bulletin-doc .official-bulletin-summary b{display:block;font-size:9.2pt;line-height:1.16;font-weight:800}.official-student-bulletin-doc .official-bulletin-summary b .dual-ar,.official-student-bulletin-doc .official-bulletin-summary b .dual-fr{display:block;line-height:1.14}.official-student-bulletin-doc .official-bulletin-summary b .dual-fr{font-size:.84em;margin-top:.35mm}.official-student-bulletin-doc .official-bulletin-summary strong{display:block;font-size:12.2pt;line-height:1.18;font-weight:800}.official-student-bulletin-doc .official-bulletin-summary strong .dual-ar,.official-student-bulletin-doc .official-bulletin-summary strong .dual-fr{display:block;line-height:1.16;white-space:normal}.official-student-bulletin-doc .official-bulletin-summary strong .dual-fr{font-size:.82em;margin-top:.55mm}.official-student-bulletin-doc .director-observations{border:1.35px solid #111;border-top:0;min-height:23mm;padding:2mm 2.5mm;display:grid;grid-template-columns:1fr 1fr;gap:6mm}.official-student-bulletin-doc .director-observations .obs-label{font-size:9.2pt;font-weight:800;line-height:1.15}.official-student-bulletin-doc .director-observations .obs-lines{border-bottom:1px dotted #555;height:6mm;margin-top:1.5mm}.official-student-bulletin-doc .official-signatures{margin:7mm 8mm 0;gap:12mm}.official-student-bulletin-doc .official-signatures b{font-size:9.5pt}.official-student-bulletin-doc .official-signatures span{font-size:8pt}.official-student-bulletin-doc .official-signatures small{font-size:7.2pt}.official-student-bulletin-doc .official-signatures i{width:36mm;height:7mm}.student-page{min-height:281mm;padding:0 1mm;break-after:page;page-break-after:always;break-inside:avoid;page-break-inside:avoid}.student-page:last-child{break-after:auto;page-break-after:auto}.two-up{padding:0 1.5mm}.student-copy{height:138.2mm;overflow:hidden;padding:0 1mm;break-inside:avoid;page-break-inside:avoid}.student-copy .official-head{grid-template-columns:minmax(0,1fr) 27mm minmax(0,1fr);gap:3.5mm;font-size:7.1pt;line-height:1.22;margin-bottom:1mm}.student-copy .basmala{font-size:7.2pt;margin-bottom:.35mm}.student-copy .official-center img{width:17.5mm;height:17.5mm}.student-copy .report-title{font-size:10.8pt;margin:.45mm 0 .6mm;gap:2.2mm}.student-copy .student-name{font-size:6.9pt;margin:.25mm 0 0}.student-copy .student-name>span{padding:.45mm .8mm}.student-copy .student-info{font-size:5.5pt;margin:0 0 .45mm;gap:0}.student-copy .student-info .dual-info{padding:.3mm .55mm;min-height:3.5mm}.student-copy .secondary-bulletin-table{font-size:5.6pt}.student-copy .secondary-bulletin-table thead th{padding:.28mm .15mm;line-height:1}.student-copy .secondary-bulletin-table .group-head{font-size:5.8pt}.student-copy .secondary-bulletin-table td{padding:.32mm .16mm;height:4.1mm}.student-copy .secondary-bulletin-table .name .dual-fr,.student-copy .secondary-bulletin-table th .dual-fr{font-size:.78em;margin-top:.15mm}.student-copy .secondary-summary{margin-top:.65mm}.student-copy .secondary-summary>div{gap:1mm;padding:.45mm .7mm;font-size:5.9pt}.student-copy .secondary-summary strong{font-size:6.8pt}.student-copy .secondary-observation{margin-top:.65mm;padding:.4mm .7mm;gap:1.5mm;font-size:5.8pt}.student-copy .incomplete{font-size:5.1pt;margin:.4mm 0;gap:.2mm}.student-copy .official-signatures{grid-template-columns:1fr .65fr 1fr;gap:5mm;margin:.8mm 5mm 0}.student-copy .official-signatures b{font-size:5.8pt}.student-copy .official-signatures span{font-size:5pt}.student-copy .official-signatures small{font-size:4.6pt}.student-copy .official-signatures i{width:22mm;height:2.4mm}.student-copy .official-date-line{padding-top:.4mm}.student-copy .stamp-zone{width:16mm;height:4.8mm;font-size:4.4pt;margin:.15mm 0}.student-copy .director-zone i{height:1.6mm}.cut-line{height:3.4mm;display:flex;align-items:center;gap:2mm;color:#666;font-size:6.4pt}.cut-line::before,.cut-line::after{content:"";flex:1;border-top:1px dashed #777}.cut-line span{white-space:nowrap}.student-pair{break-after:page;page-break-after:always}.student-pair:last-child{break-after:auto;page-break-after:auto}.landscape-doc .official-head{grid-template-columns:minmax(0,1fr) 30mm minmax(0,1fr);font-size:8pt}.landscape-doc .official-center img{width:20mm;height:20mm}.official-signatures.teacher-signatures{grid-template-columns:1fr 1fr!important}@media print{button{display:none}.paper{max-width:none}.result-table tr{break-inside:avoid}.official-head,.official-signatures,.student-name,.student-copy{break-inside:avoid}.two-up{page-break-after:avoid}}
  ${term===3&&layoutClass.includes('official-student-bulletin-doc')?`
- .official-student-bulletin-doc .secondary-bulletin-table[data-term="3"] td{height:7mm;padding-block:.7mm}
- .official-student-bulletin-doc .secondary-bulletin-table[data-term="3"] .observation-cell{padding-block:.65mm}
+ .official-student-bulletin-doc .secondary-bulletin-table[data-term="3"] td{height:6.2mm;padding-block:.45mm}
+ .official-student-bulletin-doc .secondary-bulletin-table[data-term="3"] .observation-cell{padding-block:.4mm}
+ .official-student-bulletin-doc .secondary-bulletin-table[data-term="3"] .observation-cell .dual-ar,
+ .official-student-bulletin-doc .secondary-bulletin-table[data-term="3"] .observation-cell .dual-fr{line-height:1.08}
+ .official-student-bulletin-doc .secondary-bulletin-table[data-term="3"] .observation-cell .dual-fr{margin-top:.2mm}
  .official-student-bulletin-doc .official-bulletin-summary>div{min-height:13mm;padding-block:1mm;gap:.5mm}
  .official-student-bulletin-doc .final-term-absence{display:block;font-size:7.5pt;line-height:1.15;margin-top:.5mm}
- .official-student-bulletin-doc .director-observations{min-height:19mm;padding-block:1.5mm}
+ .official-student-bulletin-doc .director-observations{min-height:16mm;padding-block:1.5mm}
  .official-student-bulletin-doc .director-observations .obs-lines{height:5mm;margin-top:1mm}
  .official-student-bulletin-doc .official-signatures{margin-top:4mm}
  `:''}
  </style></head><body>${(()=>{const titleMarkup=`<h1 class="report-title"><span class="dual-fr" dir="ltr" lang="fr">${esc(titleFr||title)}</span><span class="dual-ar" dir="rtl" lang="ar">${esc(titleAr||title)}</span></h1>`,wrapCopy=(copyBody,n)=>`<section class="student-copy" data-copy="${n}">${professorOfficialHeader(className,term)}${titleMarkup}${copyBody}${professorSignatures()}</section>`,copy=`${professorOfficialHeader(className,term)}${titleMarkup}${body}${professorSignatures()}`,classes=['paper',compact.trim(),density.trim(),layoutClass,landscape?'landscape-doc':'',studentDensity.trim(),twoUp?'two-up':''].filter(Boolean).join(' ');if(copyBodies.length){if(singlePages){const pages=copyBodies.map((copyBody,i)=>`<section class="student-page" data-copy="${i+1}">${professorOfficialHeader(className,term)}${titleMarkup}${copyBody}${professorSignatures()}</section>`).join('');return`<main class="${classes}">${pages}</main>`}let pairs='';for(let i=0;i<copyBodies.length;i+=2){const first=wrapCopy(copyBodies[i],i+1),second=copyBodies[i+1]?wrapCopy(copyBodies[i+1],i+2):'';pairs+=`<section class="student-pair">${first}${second?`<div class="cut-line" aria-hidden="true"><span>✂ قص / Découper</span></div>${second}`:''}</section>`}return`<main class="${classes}">${pairs}</main>`}return twoCopies?`<main class="${classes}"><section class="student-copy" data-copy="1">${copy}</section><div class="cut-line" aria-hidden="true"><span>✂ قص / Découper</span></div><section class="student-copy" data-copy="2">${copy}</section></main>`:`<main class="${classes}">${copy}</main>`})()}</body></html>`;
  if(window.nataijiPrintDocument&&window.Capacitor?.isNativePlatform?.()){frame.remove();void window.nataijiPrintDocument({html,title:windowTitle||title,landscape});return}
  const doc=frame.contentDocument||frame.contentWindow?.document;if(!doc){frame.remove();toast(tr('تعذر فتح معاينة PDF','Impossible d’ouvrir l’aperçu PDF'));return}
- let printed=false;const cleanup=()=>setTimeout(()=>frame.remove(),1600),run=()=>{if(printed)return;printed=true;try{frame.contentWindow?.focus();frame.contentWindow?.print();cleanup()}catch{frame.remove();toast(tr('تعذر فتح PDF على هذا المتصفح','Impossible d’ouvrir le PDF dans ce navigateur'))}};
- frame.onload=()=>setTimeout(run,80);doc.open();doc.write(html);doc.close();setTimeout(run,700)
+ let printed=false;
+ const run=async()=>{
+  if(printed)return;
+  printed=true;
+  try{
+   await window.nataijiWaitForOfficialSeal?.(doc);
+   await doc.fonts?.ready;
+   frame.contentWindow?.focus();frame.contentWindow?.print();
+   setTimeout(()=>frame.remove(),1600);
+  }catch{frame.remove();toast(tr('تعذر تجهيز رأسية PDF','Impossible de préparer l’en-tête du PDF'))}
+ };
+ frame.onload=()=>setTimeout(run,80);
+ doc.open();doc.write(window.nataijiEmbedOfficialSeal?.(html)||html);doc.close();
+ setTimeout(run,700)
+
 }
 function annualReportHasMarks(row){return (row.subjectResults||[]).some(result=>result.annualAverage!=null)}
 function professorAnnualDecision(data,row){
@@ -1481,7 +1772,7 @@ function professorStudentBulletinBody(data,row,preview=false){
  return`<div class="student-name"><span dir="ltr" lang="fr"><b>Nom complet :</b> ${esc(studentName.fr||row.student.name)}</span><span dir="rtl" lang="ar"><b>الاسم الكامل:</b> ${esc(studentName.ar||row.student.name)}</span></div><div class="student-info"><div class="dual-info"><span dir="ltr"><b>NNS :</b> ${esc(row.student.nns||'—')}</span><span dir="rtl"><b>الرقم المدرسي:</b> ${esc(row.student.nns||'—')}</span></div><div class="dual-info"><span dir="ltr"><b>Année scolaire :</b> ${esc(profile.year||'—')}</span><span dir="rtl"><b>السنة الدراسية:</b> ${esc(profile.year||'—')}</span></div><div class="dual-info"><span dir="ltr"><b>Classe :</b> ${esc(className.fr)}</span><span dir="rtl"><b>القسم:</b> ${esc(className.ar)}</span></div><div class="dual-info"><span dir="ltr"><b>Trimestre :</b> ${esc(term.fr)}</span><span dir="rtl"><b>الفصل:</b> ${esc(term.ar)}</span></div></div>${preview?`<div class="professor-table-wrap">${table}</div>`:table}<div class="official-bulletin-summary"><div><b>${dualReportLabel('المجموع','Total')}</b><strong>${weightedTotal==null?'—':Number(weightedTotal).toFixed(2)}</strong></div><div><b>${dualReportLabel(avgAr,avgFr)}</b><strong>${hasMarks&&row.general!=null?resultText(row.general)+' /20':'—'}</strong></div><div><b>${dualReportLabel(annual?'الترتيب النهائي':'الرتبة',annual?'Classement final':'Rang')}</b><strong>${hasMarks?professorRankLabel(row.rank):'—'}</strong></div><div><b>${dualReportLabel('القرار','Décision')}</b><strong>${dualReportLabel(remark.ar,remark.fr)}${annual?finalTermAbsence(row):''}</strong></div></div><div class="director-observations"><div dir="rtl"><div class="obs-label">ملاحظات الأستاذ</div><div class="obs-lines"></div><div class="obs-lines"></div></div><div dir="ltr"><div class="obs-label">Observations du professeur</div><div class="obs-lines"></div><div class="obs-lines"></div></div></div>`
 }
 function studentBulletin(data,row){
- if(!(data.annual??data.term===3)&&professorStudentFullyAbsent(row)){toast(tr('هذا التلميذ غائب عن الاختبار والامتحان في جميع المواد؛ يظهر في اللائحة فقط ولا يُنشأ له كشف فردي.','Cet élève est absent à l’interrogation et à la composition dans toutes les matières ; il apparaît uniquement dans la liste collective.'));return}
+ if(hideProfessorAbsentees()&&row.absentFromExams)return;
  const studentName=profStudentNamePair(row.student),className=profClassPair(data.className),term=professorTermPair(data.term),notice=professorCurriculumNoticePair(data),titlePair=professorBulletinTitlePair(data.term),title=fr()?titlePair.fr:titlePair.ar,table=professorSecondaryBulletinTable(data,row),body=professorStudentBulletinBody(data,row);
  const previewName=`<span dir="rtl">${esc(studentName.ar||row.student.name)}</span><small dir="ltr">${esc(studentName.fr||row.student.name)}</small>`;
  const preview=`<div class="prof-bulletin-preview prof-bilingual-preview prof-secondary-preview"><div class="prof-report-meta"><b class="prof-bilingual-name">${previewName}</b><span>${esc(className.ar)} / ${esc(className.fr)} · ${esc(term.ar)} / ${esc(term.fr)}</span></div><div class="professor-table-wrap">${table}</div><div class="prof-report-summary"><b>${dualReportLabel((data.annual??data.term===3)?(data.curriculumComplete?'المعدل العام السنوي':'المعدل العام السنوي المؤقت'):(data.curriculumComplete?'معدل الفصل':'معدل الفصل المؤقت'),data.term===3?(data.curriculumComplete?'Moyenne générale annuelle':'Moyenne générale annuelle provisoire'):(data.curriculumComplete?'Moyenne du trimestre':'Moyenne du trimestre provisoire'))}<span> ${resultText(row.general)}</span></b><b>${dualReportLabel(data.curriculumComplete?'الترتيب':'الترتيب المؤقت',data.curriculumComplete?'Rang':'Rang provisoire')}<span> ${professorRankLabel(row.rank)}</span></b></div>${!data.curriculumComplete?`<p class="prof-report-warning"><span dir="rtl">${esc(notice.ar)}</span><br><span dir="ltr">${esc(notice.fr)}</span></p>`:''}${row.complete?'':`<p class="prof-report-warning"><span dir="rtl">${data.term===3?'الدرجات غير المدخلة تحتسب بصفر وتظهر بشرطة.':'المواد التي لم تُدخل درجاتها تظهر بقيمة 0 في الحساب الجماعي.'}</span><br><span dir="ltr">${data.term===3?'Les notes non saisies comptent pour zéro et sont affichées par un tiret.':'Les matières non saisies sont comptées à 0 dans le calcul collectif.'}</span></p>`}<button class="primary" id="pv2PrintStudent">🖨 ${tr('طباعة الكشف / PDF','Imprimer / PDF')}</button></div>`;
@@ -1493,7 +1784,7 @@ function studentBulletin(data,row){
  q('#pv2PrintStudent',m.wrap).onclick=()=>printProfessorDocument(title,body,{className:data.className,term:data.term,subjectCount:data.subjects.length,titleAr:titlePair.ar,titleFr:titlePair.fr,layoutClass:'student-bulletin-doc official-student-bulletin-doc',pageMargin:'7mm'})
 }
 function printAllStudentBulletins(data){
- const allRows=Array.isArray(data?.students)?data.students:[],rows=(data.annual??data.term===3)?allRows:allRows.filter(row=>!professorStudentFullyAbsent(row)),skipped=allRows.length-rows.length;
+ const allRows=Array.isArray(data?.students)?data.students:[],rows=hideProfessorAbsentees()?allRows.filter(row=>!row.absentFromExams):allRows,skipped=allRows.length-rows.length;
  if(!allRows.length){toast(tr('لا يوجد تلاميذ للطباعة','Aucun élève à imprimer'));return}
  if(!rows.length){toast(tr('جميع التلاميذ غائبون عن الاختبار والامتحان في كل المواد؛ سيظهرون في اللائحة الجماعية فقط.','Tous les élèves sont absents à l’interrogation et à la composition dans toutes les matières ; ils apparaissent uniquement dans la liste collective.'));return}
  if(skipped>0)toast(tr('تم استبعاد '+skipped+' من الكشوف الفردية بسبب الغياب الكامل، مع بقائهم في اللائحة الجماعية.',''+skipped+' élève(s) absent(s) sont exclus des bulletins individuels et restent dans la liste collective.'));
@@ -1582,6 +1873,58 @@ function showReportBulletins(data){
  qa('[data-report-student]',m.wrap).forEach(button=>button.onclick=()=>{m.close();studentBulletin(data,data.students[Number(button.dataset.reportStudent)])});
 }
 
+function localProfessorReport(classId,term,own){
+ const cls=classById(classId),assignments=assignmentsForClass(classId),annual=term===3;
+ const specs=own?assignments:catalogSubjects(cls?.levelCode||inferredLevelCode(cls?.name),cls?.branchCode);
+ if(!cls||!specs.length)return null;
+ const subjects=specs.map(spec=>{
+  const a=own?spec:assignments.find(row=>normalizedSubjectKey(row.subjectKey||row.subject)===normalizedSubjectKey(spec.key));
+  return {key:a?.id||spec.key,subject:a?.subject||spec.ar,subjectKey:a?.subjectKey||spec.key,coefficient:own?coefficientOf(a):Number(spec.coefficient)||1,assigned:!!a};
+ });
+ const coefficientTotal=subjects.reduce((n,s)=>n+s.coefficient,0);
+ const periods=annual?[1,2,3]:[term];
+ const students=cls.students.map((student,index)=>{
+  let weightedSum=0,completedSubjects=0,numeric=false,absentFromExams=true;
+  const subjectResults=subjects.map(subject=>{
+   const mark=profile.marks?.[subject.key]?.[student.id],rec=termRecord(mark,term);
+   const records=periods.map(t=>termRecord(mark,t));
+   numeric ||= records.some(record=>typeof record.displayTest==='number'||typeof record.displayExam==='number');
+   absentFromExams &&= records.every(record=>professorIsAbsent(record.displayExam));
+   const entered=periods.every(t=>termResult(mark,t)!=null);
+   if(entered)completedSubjects++;
+   const annualAverage=annual?annualSubjectResult(mark):null;
+   const aggregateAverage=annual?(annualAverage??0):((rec.test??0)+(rec.exam??0))/2;
+   const weighted=aggregateAverage*subject.coefficient;
+   weightedSum+=weighted;
+   return {key:subject.key,average:aggregateAverage,aggregateAverage,weighted:annual&&annualAverage==null?null:weighted,tests:[rec.displayTest],exam:rec.displayExam,testMean:rec.test,annualAverage,termAverages:annual?[1,2,3].map(t=>termResult(mark,t)):null,entered};
+  });
+  return {student,position:index+1,subjectResults,general:numeric?weightedSum/coefficientTotal:null,complete:completedSubjects===subjects.length,completedSubjects,totalSubjects:subjects.length,absentFromExams};
+ });
+ const ranked=students.filter(row=>row.general!=null).sort((a,b)=>b.general-a.general);
+ ranked.forEach((row,index)=>{row.rank=index&&ranked[index-1].general===row.general?ranked[index-1].rank:index+1});
+ const classAverage=ranked.length?ranked.reduce((sum,row)=>sum+row.general,0)/ranked.length:null;
+ return {classId,className:cls.name,levelCode:cls.levelCode,branchCode:cls.branchCode,term,annual,own,subjects,students,classAverage,curriculumComplete:own||subjects.every(s=>s.assigned),expectedCoefficientTotal:coefficientTotal,officialCoefficientTotal:coefficientTotal,assignedCoefficientTotal:subjects.filter(s=>s.assigned).reduce((n,s)=>n+s.coefficient,0),completeStudents:students.filter(s=>s.complete).length,totalStudents:students.length,localReport:true};
+}
+function reportCacheKey(classId,term,mode){
+ return 'nataiji-professor-report-v1:'+professorUser?.id+':'+classId+':'+term+':'+mode;
+}
+function collectiveReportFromCache(data,roster){
+ if(!data||!roster)return data;
+ const cached=new Map(data.students.map(row=>[row.student.id,row]));
+ const students=roster.flatMap((student,index)=>{
+  const row=cached.get(student.id);
+  return row?[{...row,student,position:index+1}]:[];
+ });
+ if(students.length===data.students.length)return {...data,students};
+ const ranked=students.filter(row=>Number.isFinite(row.general)).sort((a,b)=>b.general-a.general);
+ ranked.forEach((row,index)=>{
+  row.rank=index&&ranked[index-1].general===row.general?ranked[index-1].rank:index+1;
+ });
+ const official=ranked.filter(row=>row.officialReady);
+ const average=rows=>rows.length?rows.reduce((sum,row)=>sum+row.general,0)/rows.length:null;
+ return {...data,students,totalStudents:students.length,completeStudents:students.filter(row=>row.complete).length,
+  officialCompleteStudents:official.length,classAverage:average(ranked),officialClassAverage:average(official)};
+}
 async function renderResults(classId='',period=1,mode='collective'){
  const requestedPeriod=Number(period);
  period=requestedPeriod===4?3:[1,2,3].includes(requestedPeriod)?requestedPeriod:1;
@@ -1599,12 +1942,14 @@ async function renderResults(classId='',period=1,mode='collective'){
    ${professorReportSwitcher(mode,Object.fromEntries(Object.entries(eligible).map(([type,list])=>[type,list.length>0])))}
    ${classId?`<label class="report-mode-class">${tr('القسم','Classe')}<select id="pv2ResultsClass">${options}</select></label>
     <div class="report-mode-periods">${periodLabels.map((label,i)=>`<button type="button" class="${period===i+1?'on':''}" aria-pressed="${period===i+1}" data-results-term="${i+1}">${label}</button>`).join('')}</div>
+    <label><input type="checkbox" id="pv2HideAbsent" ${hideProfessorAbsentees()?'checked':''}> ${tr('إخفاء الغائبين عن جميع الامتحانات','Masquer les élèves absents à tous les examens')}</label>
     <div id="pv2ResultsBody" role="status">${tr('جاري تحميل النتائج…','Chargement des résultats…')}</div>`:
     `<p>${own?tr('أضف مادة من الدرجات أولًا.','Ajoutez une matière depuis Notes.'):mode==='individual'?tr('اختر إدارة جميع المواد في إعدادات قسم خاص.','Choisissez le mode individuel dans les paramètres d’une classe privée.'):tr('لا يوجد قسم مشترك بعد.','Aucune classe partagée pour le moment.')}</p>`}
   </section>${nav('reports')}</div>`;
  bindTop(el);bindNav(el);
  qa('[data-report-section]',el).forEach(button=>button.onclick=()=>void renderResults(classId,period,button.dataset.reportSection));
  if(!classId)return;
+ q('#pv2HideAbsent',el).onchange=e=>localStorage.setItem('nataiji-professor-hide-absent:'+professorUser?.id,e.target.checked?'1':'0');
  q('#pv2ResultsClass',el).onchange=e=>void renderResults(e.target.value,period,mode);
  qa('[data-results-term]',el).forEach(button=>button.onclick=()=>void renderResults(classId,Number(button.dataset.resultsTerm),mode));
  const body=q('#pv2ResultsBody',el);
@@ -1613,8 +1958,20 @@ async function renderResults(classId='',period=1,mode='collective'){
  if(own)ownList();
  try{
   const saved=await flushGradeAutosave();
-  if(!saved||navigator.onLine===false||window.__nataijiOfflineActive)throw Error('report_offline');
-  const data=await api('/api/professor/classes/'+encodeURIComponent(classId)+'/results?term='+term+'&period='+(term===3?'annual':'term')+'&mode='+mode);
+  const offline=!saved||navigator.onLine===false||window.__nataijiOfflineActive;
+  const key=reportCacheKey(classId,term,mode);
+  let data;
+  if(!offline)try{
+   data=await api('/api/professor/classes/'+encodeURIComponent(classId)+'/results?term='+term+'&period='+(term===3?'annual':'term')+'&mode='+mode);
+   if(mode==='collective')try{localStorage.setItem(key,JSON.stringify(data))}catch{}
+  }catch(error){if(error.status&&error.status<500)throw error}
+  if(!data){
+   data=mode==='collective'?
+    collectiveReportFromCache(JSON.parse(localStorage.getItem(key)||'null'),classById(classId)?.students):
+    localProfessorReport(classId,term,own);
+   if(!data)throw Error('report_offline');
+   data={...data,localReport:true};
+  }
   if(!body.isConnected)return;
   if(!own)body.innerHTML=`<div class="prof-collective-roster report-mode-result">
    <button type="button" class="primary" id="pv2PrintClass">${tr('لائحة النتائج العامة','Liste générale des résultats')}</button>
@@ -1622,11 +1979,12 @@ async function renderResults(classId='',period=1,mode='collective'){
    <button type="button" id="pv2ReportStats">${tr('إحصائيات النتائج','Statistiques des résultats')}</button>
    <p>${tr('المعدل','Moyenne')} <b dir="ltr">${resultText(data.classAverage)}</b> · ${data.completeStudents}/${data.totalStudents} ${tr('نتائج مكتملة','résultats complets')}</p>
   </div>`;
+  if(data.localReport)body.insertAdjacentHTML('beforeend',`<p>${tr('نتائج من البيانات المحفوظة على الجهاز','Résultats calculés ou conservés sur cet appareil')}</p>`);
   const listButton=q(own?'[data-open-own-class-report]':'#pv2PrintClass',body);
   listButton.insertAdjacentHTML('afterend',`<button type="button" class="report-bulletins-outline" id="pv2ReportBulletins">${own?tr('كشف درجات موادي','Bulletins de mes matières'):tr('كشوف درجات التلاميذ','Bulletins des élèves')}</button>`);
-  q('#pv2ReportBulletins',body).onclick=()=>showReportBulletins(data);
+  q('#pv2ReportBulletins',body).onclick=()=>showReportBulletins(filterProfessorReport(data));
   if(!own){
-   q('#pv2PrintClass',body).onclick=()=>printClassList(data);
+   q('#pv2PrintClass',body).onclick=()=>printClassList(filterProfessorReport(data));
    q('#pv2PrintAllStudents',body).onclick=()=>printAllStudentBulletins(data);
    q('#pv2ReportStats',body).onclick=()=>showReportStatistics(data);
   }
@@ -1642,7 +2000,13 @@ function chooseAccountType(user){
  qa('[data-profile-type]',el).forEach(b=>b.onclick=async()=>{qa('[data-profile-type]',el).forEach(x=>x.disabled=true);const type=b.dataset.profileType,msg=q('.professor-choice-msg',el);try{const r=await api('/api/account/profile-type',{method:'POST',body:JSON.stringify({type})});currentUser=r.user;if(type==='director')return window.NataijiDirector?.activate?.(r.user);window.NataijiDirector?.staffLink?.(r.user);if(type==='professor')return renderProfessor(r.user);showLegacy();return startApp()}catch{msg.textContent=tr('تعذر حفظ الاختيار. أعد المحاولة.','Impossible d’enregistrer le choix. Réessayez.');qa('[data-profile-type]',el).forEach(x=>x.disabled=false)}});return true
 }
 async function renderProfessor(user,initialView='home'){
- professorUser=user;gradeJournal=new NataijiGradeJournal(localStorage,user.id);syncError=null;syncProfessorLanguage();hideLegacy();
+ if(professorUser?.id!==user.id){academicCatalog={version:'',levels:[]};profileRevision='';rosterError=null}
+ const sameUser=professorUser?.id===user.id;
+ professorUser=user;
+ if(!sameUser)professorRosterRestoreFailed=false;
+ if(!sameUser||!gradeJournal)gradeJournal=new NataijiGradeJournal(localStorage,user.id,
+  window.Capacitor?.getPlatform?.()==='android'?window.indexedDB:undefined,updateSyncStatus);
+ syncError=null;syncProfessorLanguage();hideLegacy();
  const el=root();
  el.innerHTML=`<div class="professor-loading"><img src="/nataiji-brand-mark.png" width="64" height="64" alt=""><p>${tr('جاري تجهيز فضاء الأستاذ…','Préparation de l’espace professeur…')}</p></div>`;
  function offlineProfile(){
@@ -1651,15 +2015,19 @@ async function renderProfessor(user,initialView='home'){
    const saved=JSON.parse(localStorage.getItem('nataiji-professor-profile-v1:'+user.id)||'null');
    if(!saved?.profile||!Array.isArray(saved.profile.classes))return false;
    confirmedProfile=normalize(saved.profile);profile=normalize(saved.profile);
-   links=saved.classLinks||{};if(saved.catalog?.levels)academicCatalog=saved.catalog;
-   overlayDrafts();currentView=initialView;renderCurrent();updateSyncStatus();return true
+   links=saved.classLinks||{};profileRevision=saved.revision||'';if(saved.catalog?.levels)academicCatalog=saved.catalog;
+   applyLocalRoster();overlayDrafts();currentView=initialView;renderCurrent();updateSyncStatus();return true
   }catch{return false}
+ }
+ if(gradeJournal.ready||window.NataijiImportStore){
+  await Promise.all([gradeJournal.ready,restoreProfessorRoster(user)]);
+  if(professorUser!==user||currentUser?.id!==user.id)return;
  }
  if(window.__nataijiOfflineActive&&offlineProfile())return;
  try{
   await refreshProfile();if(professorUser!==user)return;currentView=initialView;renderCurrent();
   if(needsProfessorOnboarding())openSettings(true);
-  if(gradeJournal.rows.size)void flushGradeAutosave()
+  void syncRoster().then(()=>{if(gradeJournal?.rows.size)void flushGradeAutosave()})
  }catch(error){
   if(professorUser!==user)return;
   if((!error?.status||[502,503,504].includes(error.status))&&offlineProfile()){window.__nataijiOfflineActive=true;updateSyncStatus();return}

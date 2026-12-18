@@ -65,13 +65,13 @@ const studentShortcutCss=read('public/student-quick-import-v1.css');
 const studentImportModalJs=read('public/student-import.js');
 const studentImportModalCss=read('public/student-import-modal-v1.css');
 assert('teacher import modal visual layer is cached in Android and loaded on web',
-  /student-import-modal-v1\.css\?v=5/.test(index) &&
-  /student-import-modal-v1\.css\?v=5/.test(sw) &&
-  /student-import\.js\?v=16/.test(index) &&
-  /student-import\.js\?v=16/.test(sw));
+  /student-import-modal-v1\.css\?v=6/.test(index) &&
+  /student-import-modal-v1\.css\?v=6/.test(sw) &&
+  /student-import\.js\?v=21/.test(index) &&
+  /student-import\.js\?v=21/.test(sw));
 assert('student import modal preserves original parser, OCR and class save action',
-  /window\.nataijiStudentImport=\{parse,open/.test(studentImportModalJs) &&
-  /await onSave\(rows\)/.test(studentImportModalJs) &&
+  /window\.nataijiStudentImport=\{parse,parseCsv,open/.test(studentImportModalJs) &&
+  /await onSave\(rows,/.test(studentImportModalJs) &&
   /await extract\(file/.test(studentImportModalJs) &&
   /data-camera/.test(studentImportModalJs) &&
   /data-rows/.test(studentImportModalJs));
@@ -83,8 +83,8 @@ assert('Gemini is the only teacher automated name-reading option with explicit c
   !/data-read-local/.test(studentImportModalJs) &&
   !/data-cloud-consent/.test(studentImportModalJs));
 assert('unavailable Gemini never silently invokes local OCR',
-  /info.available===true&&info.provider==='Gemini'/.test(studentImportModalJs) &&
-  /if\(!cloud\)/.test(studentImportModalJs) &&
+  /info.provider!=='Gemini'/.test(studentImportModalJs) &&
+  /!info.available/.test(studentImportModalJs) &&
   /pendingFile=null/.test(studentImportModalJs) &&
   /output.push\(await ocr\(canvas\)\)/.test(studentImportModalJs) &&
   /if\(visionProvider\(\)!=='Gemini'\)/.test(read('src/server.js')));
@@ -97,9 +97,9 @@ assert('student importer is scoped to both teacher and professor routes with saf
   /nti-upload-grid/.test(studentImportModalCss) &&
   /nti-steps/.test(studentImportModalCss));
 assert('student import shortcut is bundled and offline cached',
- /student-quick-import-v1\.js\?v=1/.test(index) &&
+ /student-quick-import-v1\.js\?v=2/.test(index) &&
  /student-quick-import-v1\.css\?v=2/.test(index) &&
- /student-quick-import-v1\.js\?v=1/.test(sw) &&
+ /student-quick-import-v1\.js\?v=2/.test(sw) &&
  /student-quick-import-v1\.css\?v=2/.test(sw));
 assert('student Add button retains geometry while regaining visual elevation only',
   /section-head\.student-quick-import-ready > #addStudent/.test(studentShortcutCss) &&
@@ -157,11 +157,11 @@ assert('new Play tester shell installs atomically and activates after complete p
   /nataiji-shell-v\d+/.test(sw));
 assert('native and web release check the newest SW URL on every start',
   /sw\.js\?v=5/.test(read('public/app-power-v1.js')) &&
-  /app-power-v1\.js\?v=17/.test(index) &&
-  /app-power-v1\.js\?v=17/.test(sw));
+  /app-power-v1\.js\?v=19/.test(index) &&
+  /app-power-v1\.js\?v=19/.test(sw));
 assert('teacher restores pre-redesign dashboard', !/teacher-visual-v3\.(?:css|js)/.test(index) && /teacher-touchups-v1\.css\?v=1/.test(index));
 assert('teacher visual polish is cached and never targets professor or print', /teacher-touchups-v1\.css\?v=1/.test(sw) && !/teacher-visual-v3\.(?:css|js)/.test(sw) && /html:not\(\.nataiji-professor-mode\)/.test(read('public/teacher-touchups-v1.css')) && /@media screen/.test(read('public/teacher-touchups-v1.css')) && !/@media print/.test(read('public/teacher-touchups-v1.css')));
-assert('PWA loads and caches school grade journal', /school-grade-journal\.js\?v=1/.test(index) && /school-grade-journal\.js\?v=1/.test(sw));
+assert('PWA loads and caches school grade journal', /school-grade-journal\.js\?v=2/.test(index) && /school-grade-journal\.js\?v=2/.test(sw));
 assert('offline school grade journal is account scoped and conflict aware', /nataiji-school-grade-drafts-v1:/.test(gradeJournal) && /setConflict\(/.test(gradeJournal) && /rebase\(/.test(gradeJournal));
 assert('school grade changes compare server value before overwrite', /expectedValue/.test(appJs) && /mark_conflict/.test(server) && /pg_advisory_xact_lock/.test(server));
 assert('remote PostgreSQL certificate validation is enabled', /rejectUnauthorized:\s*true/.test(postgresSsl) && /DATABASE_SSL_CA/.test(postgresSsl) && /postgresConnectionString\(databaseUrl\)/.test(server));
@@ -190,8 +190,8 @@ const structureManager = read('public/structure-manager.js');
 const annualResults = read('public/annual-results-v1.js');
 const twoA4 = read('public/two-students-a4-v1.js');
 assert('third trimester annual average uses 1-2-3 weighting', /return \(avgs\[0\]\+2\*avgs\[1\]\+3\*avgs\[2\]\)\/6/.test(annualResults) && /\(\(a1\?\?0\)\+2\*\(a2\?\?0\)\+3\*\(a3\?\?0\)\)\/6/.test(twoA4));
-assert('third trimester rank uses annual average', /const vals=\(state\?\.pupils\|\|\[\]\)\.map\(\(_,i\)=>\{const v=annualAverage\(i\)/.test(annualResults) && /annualRank=third\?annualRankData\.ranks\[i\]/.test(twoA4));
-assert('third trimester bulletin keeps earlier-term results', /A pupil who has any positive result in T1\/T2\/T3 must keep their bulletin/.test(appJs) && /if\(isThird\(s\)\)\{const annual=annualFor\(s,i\);return annual!=null&&Number\(annual\)>0\}/.test(twoA4));
+assert('third trimester rank uses annual average, including an entered zero', /map\(\(_,i\)=>\{return annualAverage\(i\)\}\)/.test(annualResults) && /annualRank=third\?annualRankData\.ranks\[i\]/.test(twoA4));
+assert('third trimester bulletin keeps earlier-term results', /schoolReportTerms\(\)\.every/.test(appJs) && /filter\(i=>!window\.nataijiSchoolReportHidden/.test(twoA4));
 assert('school structure uses exactly three fixed trimesters', /const FIXED_TERMS=\['الفصل الأول','الفصل الثاني','الفصل الثالث'\]/.test(structureManager) && !/id="addTerm"/.test(structureManager) && !/data-term-del/.test(structureManager));
 assert('structure modal localizes trimesters and standard classes', /TERM_FR/.test(structureManager) && /CLASS_FR/.test(structureManager) && /Trimestres et classes/.test(structureManager));
 const onboarding = read('public/onboarding-v1.js');
@@ -308,9 +308,9 @@ assert('subject validation summarizes all missing fields', /أكمل الحقو�
 assert('all report print actions are primary green', /#printResult,[\s\S]*\.report-print\{[\s\S]*color:#fff!important[\s\S]*background:linear-gradient\(135deg,#078b70,#086f61\)!important/.test(read('public/nataiji-premium-v2.css')));
 const reportEnhancements = read('public/report-enhancements.js');
 const printDocuments = read('public/print-documents.js');
-assert('zero-result pupil cannot print individual report', /zeroResultPupil/.test(appJs) && /type==='student'/.test(appJs) && /مجموعه ومعدله صفر/.test(appJs));
-assert('zero-result pupils are excluded from batch reports', /allOptions=\[\.\.\.s\.options\]/.test(reportEnhancements) && /sum===0&&Number\(c\?\.avg\)===0/.test(reportEnhancements));
-assert('zero-result pupils stay in class result list as absent', /absent=Number\(c\?\.sum\)===0&&Number\(c\?\.avg\)===0/.test(printDocuments) && /absent\?'غائب'/.test(printDocuments));
+assert('school print filter is based on explicit attendance', /function schoolAbsentFromExams/.test(appJs) && /if\(schoolReportHidden\(i\)\)return false/.test(appJs));
+assert('school batch reports apply the attendance filter', /filter\(i=>!window\.nataijiSchoolReportHidden/.test(twoA4));
+assert('school result list distinguishes absent from ungraded and zero', /rs\[i\]==null\?\(schoolAbsentFromExams\(i\)/.test(appJs));
 assert('install card has no legacy text glyph', !/[⬇↓↔]/u.test(read('public/app-power-v1.js')));
 const appPower = read('public/app-power-v1.js');
 assert('More menu ordering avoids mutation loop', /del&&del!==grid\.lastElementChild/.test(appPower) && /logout&&logout\.nextElementSibling!==del/.test(appPower));
@@ -344,8 +344,8 @@ assert('professor grades use dedicated verified batch endpoint', professorV2.inc
 assert('structural professor save requires successful draft synchronization', /if\(!await flushGradeAutosave\(\)\)/.test(professorV2));
 assert('professor recovery snapshots retain 200 versions', /ORDER BY id DESC LIMIT 200/.test(server));
 assert('professor grades have append-only server history', /nataiji_professor_grade_history/.test(server) && /appendProfessorGradeHistory/.test(server));
-assert('structural professor saves preserve surviving grades', /function preserveProfessorMarks\(/.test(server) && /preserveProfessorMarks\(before,incoming\)/.test(server));
-assert('opening professor profile never rewrites stored grades', /profile=cleanProfessorProfile\(profile\);\s*res\.json\(\{ok:true,profile,classLinks\}\)/.test(server) && !/profile=cleanProfessorProfile\(profile\);await saveProfessorProfile\(req\.user\.id,profile,\{syncShared:false\}\)/.test(server));
+assert('structural professor saves preserve surviving grades', /function preserveProfessorMarks\(/.test(server) && /profile=preserveProfessorMarks\(before,profile\)/.test(server));
+assert('opening professor profile never rewrites stored grades', /profile=cleanProfessorProfile\(profile\);\s*res\.json\(\{ok:true,profile,classLinks,revision\}\)/.test(server) && !/profile=cleanProfessorProfile\(profile\);await saveProfessorProfile\(req\.user\.id,profile,\{syncShared:false\}\)/.test(server));
 assert('professor draft batches are locked, compared and verified', /async function forceProfessorGradeSave\(\)/.test(professorV2) && /professor_grade_conflict/.test(server) && /FOR UPDATE/.test(server) && /JSON.stringify\(draftPair\(record\)\)/.test(professorV2));
 assert('manual professor save commits every visible grade input before request', /const commitVisibleGradeInputs=\(\)=>/.test(professorV2) && /if\(!commitVisibleGradeInputs\(\)\)return;gradeEditRevision\+\+/.test(professorV2));
 assert('professor absence is independent and counts as zero', /data-absent-kind="test"/.test(professorV2) && /data-absent-kind="exam"/.test(professorV2) && /if\(professorIsAbsent\(v\)\)return 0/.test(professorV2) && /if\(professorResultAbsent\(v\)\)return 0/.test(server));
@@ -354,10 +354,12 @@ assert('professor grade selectors include quick add actions', /value="__add_clas
 assert('professor quick add returns to new subject grade entry', /gradeMatch=.*\^grade:/.test(professorV2) && /openGrades\(newAssignment\.id,Number\(gradeMatch\[1\]\)\)/.test(professorV2));
 assert('shared professor classes are explicitly labelled in selector', /مشترك · /.test(professorV2) && /Partagée · /.test(professorV2));
 assert('professor full absence displays absent while calculation stays zero', /function professorTermFullyAbsent/.test(professorV2) && /professorTermFullyAbsent\(m,term\)\?tr\('غائب','Absent'\)/.test(professorV2) && /if\(professorIsAbsent\(v\)\)return 0/.test(professorV2));
-assert('fully absent students stay only in collective list', /function professorStudentFullyAbsent/.test(professorV2) && /allRows\.filter\(row=>!professorStudentFullyAbsent\(row\)\)/.test(professorV2) && /const orderedStudents=\[\.\.\.\(data\.students\|\|\[\]\)\]/.test(professorV2));
-assert('final-term bulletins retain absent pupils while ordinary term bulletins preserve the absence filter',
- /if\(!\(data\.annual\?\?data\.term===3\)&&professorStudentFullyAbsent\(row\)\)/.test(professorV2) &&
- /rows=\(data\.annual\?\?data\.term===3\)\?allRows:allRows\.filter/.test(professorV2) &&
+assert('professor lists and bulletins apply the same explicit exam absence option',
+ /id="pv2HideAbsent"/.test(professorV2) && /data\.students\.filter\(row=>!row\.absentFromExams\)/.test(professorV2) &&
+ /printClassList\(filterProfessorReport\(data\)\)/.test(professorV2));
+assert('annual absence filter keeps earlier trimester records eligible',
+ /const terms=annual\?\[1,2,3\]:\[term\]/.test(server) &&
+ /expectedRecords\.every\(record=>record\.displayExam==='ABSENT'\)/.test(server) &&
  /غائب في الفصل الثالث/.test(professorV2));
 assert('professor compact grade table is scoped to professor workspace', /prof-grade-compact-table/.test(professorV2) && /\.nataiji-professor-mode \.prof-grade-reference \.prof-grade-compact-table/.test(professorV2Css));
 assert('professor compact grade entry keeps verified save path', /forceProfessorGradeSave\(\)/.test(professorV2) && /professor_grade_verification_failed/.test(professorV2));
@@ -370,7 +372,9 @@ assert('professor reports remove duplicate collective entry and term icons', /re
 assert('collective PDF uses compact values and compact absence labels', /function compactResultText/.test(professorV2) && /class="collective-absent"/.test(professorV2) && /td class="subject-value"/.test(professorV2));
 
 assert('professor absence stays labelled in documents', /if\(professorIsAbsent\(v\)\)return professorAbsentLabel\(student\)/.test(professorV2) && /professorReportTermAverage/.test(professorV2));
-assert('professor own lists refresh from server before display', /async function openMySubjectsList[\s\S]{0,240}await refreshProfile\(\)/.test(professorV2) && /async function openSubjectList[\s\S]{0,240}await refreshProfile\(\)/.test(professorV2));
+assert('professor own lists are available from cached data when offline',
+ /async function openMySubjectsList[\s\S]{0,240}navigator\.onLine!==false/.test(professorV2) &&
+ /professorMySubjectsTable\(classId,term,annual\)/.test(professorV2));
 assert('professor PDF avoids visible about blank window', !/window\.open\('',\s*'_blank'\)/.test(professorV2) && /document\.createElement\('iframe'\)/.test(professorV2) && /contentWindow\?\.print/.test(professorV2));
 assert('professor official bulletin prints one student per A4 page', /official-student-bulletin-doc/.test(professorV2) && /singlePages:true/.test(professorV2) && /class=\"student-page\"/.test(professorV2) && /Observations du professeur/.test(professorV2));
 assert('official bulletin enlarges header and student identity', /official-student-bulletin-doc \.official-head\{[^}]*font-size:10\.8pt/.test(professorV2) && /official-student-bulletin-doc \.student-name\{[^}]*font-size:12\.2pt/.test(professorV2));
@@ -380,7 +384,7 @@ assert('student bulletin decision and signatures are easy to read', /official-bu
 assert('bulletin summary has more vertical space', /official-bulletin-summary>div\{min-height:14mm/.test(professorV2));
 assert('Arabic official header is balanced against French', /official-student-bulletin-doc \.official-ar\{font-size:11\.7pt/.test(professorV2) && /class-list-doc \.official-ar\{font-size:11\.5pt/.test(professorV2));
 assert('professor batch bulletin label says one student per A4', /كشوف التلاميذ الرسمية – طالب واحد لكل A4/.test(professorV2) && /Bulletins officiels – 1 élève par A4/.test(professorV2));
-assert('professor v2 cache-busted asset is current', /professor-v2\.js\?v=101/.test(index));
+assert('professor v2 cache-busted asset is current', /professor-v2\.js\?v=117/.test(index));
 assert('professor v2 stylesheet cache-busted asset is current', /professor-v2\.css\?v=57/.test(index));
 const ownerStaff = read('public/owner-staff-v1.js');
 assert('owner professor tools support official branches', /staffClassBranch/.test(ownerStaff) && /data-branch/.test(ownerStaff) && /subjectOptions\(catalog,level,branch\)/.test(ownerStaff));
