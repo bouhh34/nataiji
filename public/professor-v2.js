@@ -283,10 +283,12 @@ function retryRoster(){
  clearTimeout(rosterRetry);
  rosterRetry=setTimeout(()=>{if(professorUser)void syncRoster()},6000);
 }
-function enqueueRoster(classId,changes,contacts=[]){
+async function enqueueRoster(classId,changes,contacts=[]){
+ const userId=professorUser.id;
  const key=rosterPrefix()+uid();
  const previous=pendingRoster().at(-1)?.createdAt||0;
- localStorage.setItem(key,JSON.stringify({classId,changes,contacts,createdAt:Math.max(Date.now(),previous+1)}));
+ await window.NataijiImportStore.enqueue({key,classId,changes,contacts,createdAt:Math.max(Date.now(),previous+1)});
+ if(professorUser?.id!==userId||currentUser?.id!==userId)return false;
  applyLocalRoster();
  updateSyncStatus();
  void syncRoster();
@@ -308,7 +310,7 @@ function rebaseRosterCall(changes,requested,saved){
   return {...change,expected:{...baseline,callNumber:saved.callNumber},student:change.student.callNumber===requested.callNumber?{...change.student,callNumber:saved.callNumber}:change.student};
  });
 }
-function reconcileQueuedRosterCalls(userId,operation,changed){
+async function reconcileQueuedRosterCalls(userId,operation,changed){
  const later=pendingRoster(userId).filter(row=>row.createdAt>operation.createdAt&&row.classId===operation.classId);
  for(const {student,expected,autoCall} of operation.changes){
   let requested=student,saved=changed.get(student.id);
@@ -318,8 +320,9 @@ function reconcileQueuedRosterCalls(userId,operation,changed){
    const updated=rebased.findIndex((change,index)=>change!==row.changes[index]);
    if(updated<0)continue;
    const {key,...data}=row;
-   if(!localStorage.getItem(key))continue;
-   localStorage.setItem(key,JSON.stringify({...data,changes:rebased}));
+   if(row.durable||row.scope)await window.NataijiImportStore.enqueue({...row,changes:rebased});
+   else if(localStorage.getItem(key))localStorage.setItem(key,JSON.stringify({...data,changes:rebased}));
+   else continue;
    requested=row.changes[updated].student;
    saved=rebased[updated].student;
    row.changes=rebased;
@@ -346,8 +349,8 @@ async function syncRoster(){
     processing=operation;
     const classId=operation.classId;
     const {removeStudentId}=operation;
-    const visibleOrder=removeStudentId&&currentView==='class:'+classId?classById(classId)?.students.map(student=>[student.id,student.callNumber]):null;
-    const r=await api('/api/professor/classes/'+encodeURIComponent(classId)+'/roster',{method:'PUT',body:JSON.stringify({changes:operation.changes,removeStudentId})});
+    const visibleOrder=currentView==='class:'+classId?classById(classId)?.students.map(student=>[student.id,student.callNumber]):null;
+    const r=await api('/api/professor/classes/'+encodeURIComponent(classId)+'/roster',{method:'PUT',body:JSON.stringify({changes:operation.changes,removeStudentId,operationId:operation.key})});
     if(!current())return false;
     const ids=new Set(r.studentIds),changed=new Map((r.changed||[]).map(student=>[student.id,student]));
     if(!r.ok||r.classId!==classId||r.count!==ids.size||r.studentIds?.length!==ids.size||operation.changes.some(({student})=>!ids.has(student.id)||!changed.has(student.id)))throw Error('professor_roster_verification_failed');
@@ -367,7 +370,7 @@ async function syncRoster(){
      profileRevision=r.revision;
      cacheVerifiedProfessorProfile();
     }
-    reconcileQueuedRosterCalls(userId,operation,changed);
+    await reconcileQueuedRosterCalls(userId,operation,changed);
     for(const contact of operation.contacts||[]){
      await api('/api/family/contacts',{method:'PUT',body:JSON.stringify({classId,...contact,consent:true})});
      if(!current())return false;
@@ -1441,7 +1444,7 @@ function studentEditor(classId,studentId,onDone){
   const payload={id:existing?.id||uid(),name:name||profNameAr(nameFr),nameFr:nameFr||profNameFr(name),nns,callNumber,sex:['male','female'].includes(sex)?sex:'',birthDate};
   try{
    if(existing?.sourceName)payload.sourceName=existing.sourceName;
-   enqueueRoster(classId,[{student:payload,expected:existing||null,autoCall:!existing&&!q('#pv2StudentCall',m.wrap).value.trim()}],phoneRaw?[{studentKey:payload.id,phone:phoneDigits}]:[]);
+   await enqueueRoster(classId,[{student:payload,expected:existing||null,autoCall:!existing&&!q('#pv2StudentCall',m.wrap).value.trim()}],phoneRaw?[{studentKey:payload.id,phone:phoneDigits}]:[]);
   }catch{msg.textContent=tr('تعذر حفظ التعديل على الجهاز. راجع مساحة التخزين وأعد المحاولة.','Impossible d’enregistrer sur cet appareil. Vérifiez l’espace disponible.');return}
   m.close();onDone?.()
  }
