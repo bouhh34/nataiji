@@ -44,19 +44,94 @@ export function collectRosterRows(blocks) {
 
 // Coordinates refer to the supplied image. OCR cannot certify blank or crossed-out
 // rows, or rows missed entirely by OCR; callers must not treat this as proof of completeness.
-export async function detectRosterRows(image,{workerFactory=createWorker,workerOptions={}}={}) {
+export async function detectRosterRows(image,{workerFactory=createWorker,workerOptions={},pixels,decodePixels=decodeRosterPixels}={}) {
+  const pixelRows=detectPixelRows(pixels ?? await decodePixels(image));
   const worker=await workerFactory('ara+fra',1,workerOptions);
   try {
     await worker.setParameters({tessedit_pageseg_mode:PSM.SPARSE_TEXT});
     const {data}=await worker.recognize(image,{}, {blocks:true,text:true});
     if(!Array.isArray(data?.blocks)) throw new Error('roster_row_geometry_unavailable');
-    const rows=collectRosterRows(data.blocks);
+    const rows=mergePixelRows(pixelRows,collectRosterRows(data.blocks));
     if(!rows.length) throw new Error('roster_rows_not_detected');
     const counts=new Map();
     for(const row of rows) if(row.callNumber!==null) counts.set(row.callNumber,(counts.get(row.callNumber)??0)+1);
     for(const row of rows) if(counts.get(row.callNumber)>1){row.uncertain=true;row.reasons.push('duplicate_call_number');}
-    return {rows,coverageVerified:false,method:'tesseract-text-line-geometry'};
+    return {rows,coverageVerified:false,method:'pixel-and-tesseract-row-geometry'};
   } finally {
     await worker.terminate();
   }
+}
+
+ // Independent raster analysis. Accepts decoded RGBA or grayscale pixels in source coordinates.
+export function detectPixelRows({width:w,height:h,data}) {
+  if(!Number.isSafeInteger(w)||!Number.isSafeInteger(h)||w<16||h<16||w*h>25000000||!data||![w*h,w*h*4].includes(data.length)) throw new Error('invalid_roster_raster');
+  const stride=data.length===w*h?1:4;
+  const ink=new Uint8Array(w*h), columns=new Uint32Array(w), horizontal=new Uint32Array(h);
+  for(let y=0;y<h;y++) for(let x=0;x<w;x++){
+    const i=y*w+x,j=i*stride;
+    const dark=stride===1?data[j]<150:data[j+3]>127&&(data[j]*.299+data[j+1]*.587+data[j+2]*.114)<150;
+    if(dark){ink[i]=1;columns[x]++;horizontal[y]++;}
+  }
+  const bands=(values,predicate)=>{
+    const out=[];let start=-1;
+    for(let i=0;i<=values.length;i++){
+      if(i<values.length&&predicate(values[i])){if(start<0)start=i;}
+      else if(start>=0){out.push([start,i]);start=-1;}
+    }
+    return out;
+  };
+  const rules=bands(horizontal,n=>n>=w*.55);
+  const vertical=bands(columns,n=>n>=h*.55);
+  const excluded=new Uint8Array(w);
+  for(const [a,b] of vertical) for(let x=a;x<b;x++) excluded[x]=1;
+  const projection=new Uint32Array(h);
+  for(let y=0;y<h;y++) if(horizontal[y]<w*.55) for(let x=0;x<w;x++) if(!excluded[x]) projection[y]+=ink[y*w+x];
+  const rows=[];
+  const add=(y0,y1,source)=>{
+    if(y1-y0<3)return;
+    let count=0;for(let y=y0;y<y1;y++)count+=projection[y];
+    rows.push({bbox:{x0:0,y0,x1:w,y1},source,inkPixels:count});
+  };
+  if(rules.length>=3){
+    for(let i=1;i<rules.length;i++)add(rules[i-1][1],rules[i][0],'table_rules');
+  }
+  // Also retain content outside ruled intervals; merge nearby text bands conservatively.
+  const textBands=bands(projection,n=>n>=Math.max(2,Math.ceil(w*.003)));
+  const merged=[];
+  for(const b of textBands){
+    const last=merged[merged.length-1];
+    if(last&&b[0]-last[1]<=Math.max(2,Math.round(h*.001)))last[1]=b[1];else merged.push([...b]);
+  }
+  for(const [a,b] of merged)if(!rows.some(r=>a<r.bbox.y1&&b>r.bbox.y0))add(a,b,'ink_projection');
+  return rows.sort((a,b)=>a.bbox.y0-b.bbox.y0);
+}
+
+export function mergePixelRows(pixelRows,ocrRows){
+  const used=new Set();
+  const rows=pixelRows.map(p=>{
+    const matches=ocrRows.filter(r=>center(r.bbox)>=p.bbox.y0&&center(r.bbox)<p.bbox.y1);
+    matches.forEach(r=>used.add(r));
+    const reasons=[...new Set(matches.flatMap(r=>r.reasons))];
+    if(matches.length===0)reasons.push(p.inkPixels?'unreadable_pixel_row':'possibly_blank_table_row');
+    if(matches.length>1)reasons.push('multiple_ocr_lines_in_pixel_row');
+    const bbox=p.bbox;
+    return {id:`row-${bbox.x0}-${bbox.y0}-${bbox.x1}-${bbox.y1}`,bbox,source:p.source,inkPixels:p.inkPixels,fragments:matches.flatMap(r=>r.fragments),callNumber:matches.length===1?matches[0].callNumber:null,uncertain:reasons.length>0,reasons};
+  });
+  for(const r of ocrRows)if(!used.has(r))rows.push({...r,uncertain:true,reasons:[...r.reasons,'no_pixel_row_match']});
+  return rows.sort((a,b)=>center(a.bbox)-center(b.bbox));
+}
+
+// Browser decoder; Node callers must supply decoded pixels or a decoder explicitly.
+async function decodeRosterPixels(image){
+  if(image?.data&&image?.width&&image?.height)return image;
+  if(typeof createImageBitmap!=='function'||typeof OffscreenCanvas!=='function')throw new Error('roster_pixel_decoder_unavailable');
+  const blob=image instanceof Blob?image:await (await fetch(image)).blob();
+  const bitmap=await createImageBitmap(blob);
+  try{
+    if(bitmap.width*bitmap.height>25000000)throw new Error('roster_raster_too_large');
+    const canvas=new OffscreenCanvas(bitmap.width,bitmap.height);
+    const ctx=canvas.getContext('2d',{willReadFrequently:true});
+    ctx.drawImage(bitmap,0,0);
+    return ctx.getImageData(0,0,bitmap.width,bitmap.height);
+  }finally{bitmap.close();}
 }
