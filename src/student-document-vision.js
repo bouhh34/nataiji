@@ -7,7 +7,23 @@ const geminiBase='https://generativelanguage.googleapis.com/v1beta/models';
 export function visionProvider(env=process.env){return env.GEMINI_API_KEY?.trim()?'Gemini':null}
 export function visionConfigured(env=process.env){return Boolean(visionProvider(env))}
 
-export async function recognizeStudentDocument(image,{env=process.env,fetchImpl=fetch,mode='names'}={}){
+// Independent coverage contract: rows must come from a non-Gemini detector.
+export function verifyIndependentRosterCoverage(detectedRows, extractedRows){
+ if(!Array.isArray(detectedRows)||!Array.isArray(extractedRows)||detectedRows.some(row=>!row||typeof row.id!=='string'||!row.id.trim())||new Set(detectedRows.map(row=>row.id)).size!==detectedRows.length)
+  throw Object.assign(new Error('vision_invalid_coverage'),{status:422});
+ const expectedCount=detectedRows.length;
+ const extractedCount=extractedRows.length;
+ if(expectedCount!==extractedCount)
+  throw Object.assign(new Error('vision_incomplete'),{status:422,expectedCount,extractedCount,missingCount:Math.max(0,expectedCount-extractedCount)});
+ return {expectedCount,extractedCount};
+}
+
+export async function recognizeStudentDocument(image,{env=process.env,fetchImpl=fetch,mode='names',detectRosterRows}={}){
+ const independentRows=detectRosterRows===undefined?null:await detectRosterRows(image);
+ const verify=result=>{
+  if(detectRosterRows!==undefined)verifyIndependentRosterCoverage(independentRows,mode==='details'?result.students:result.names);
+  return result;
+ };
  const apiKey=env.GEMINI_API_KEY?.trim();
  if(!apiKey)throw Object.assign(new Error('vision_unconfigured'),{status:503});
  const primary=env.GEMINI_STUDENT_OCR_MODEL||primaryModel;
@@ -15,7 +31,7 @@ export async function recognizeStudentDocument(image,{env=process.env,fetchImpl=
  const recognize=(model,timeout)=>recognizeWithProvider(image,{apiKey,model,timeout,fetchImpl,mode});
  let lastError;
  for(const model of tried){
-  try{return await recognize(model,12000)}catch(err){if(!canRetry(err))throw err;lastError=err}
+  try{return verify(await recognize(model,12000))}catch(err){if(!canRetry(err))throw err;lastError=err}
  }
  let models;
  try{
@@ -29,7 +45,7 @@ export async function recognizeStudentDocument(image,{env=process.env,fetchImpl=
   .sort((a,b)=>modelPriority(a)-modelPriority(b)||Number(b.match(/gemini-(\d+(?:\.\d+)?)/)?.[1]||0)-Number(a.match(/gemini-(\d+(?:\.\d+)?)/)?.[1]||0));
  for(const [index,model] of [...new Set(alternatives)].slice(0,2).entries()){
   console.warn('student-vision-gemini-alternative',JSON.stringify({model}));
-  try{return await recognize(model,index===0?21000:12000)}catch(err){if(!canRetry(err))throw err;lastError=err}
+  try{return verify(await recognize(model,index===0?21000:12000))}catch(err){if(!canRetry(err))throw err;lastError=err}
  }
  throw lastError;
 }
