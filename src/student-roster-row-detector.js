@@ -121,9 +121,52 @@ export function mergePixelRows(pixelRows,ocrRows){
   return rows.sort((a,b)=>center(a.bbox)-center(b.bbox));
 }
 
-// Browser decoder; Node callers must supply decoded pixels or a decoder explicitly.
-async function decodeRosterPixels(image){
+// Decode source pixels in Node or the browser without rescaling.
+export async function decodeRosterPixels(image){
   if(image?.data&&image?.width&&image?.height)return image;
+  if(typeof process!=='undefined'&&process.versions?.node){
+    let canvasModule;
+    try { canvasModule=await import('@napi-rs/canvas'); }
+    catch(cause){throw new Error('roster_pixel_decoder_unavailable',{cause});}
+    let bytes;
+    if(typeof image==='string'){
+      const match=/^data:image\/(?:jpeg|png);base64,([A-Za-z0-9+/=\s]+)$/i.exec(image);
+      if(!match)throw new Error('invalid_roster_image_data_url');
+      bytes=Buffer.from(match[1],'base64');
+    }else if(image instanceof Uint8Array)bytes=Buffer.from(image);
+    else if(image instanceof ArrayBuffer)bytes=Buffer.from(image);
+    else if(typeof Blob!=='undefined'&&image instanceof Blob)bytes=Buffer.from(await image.arrayBuffer());
+    else throw new Error('invalid_roster_image_input');
+    if(bytes.length>25*1024*1024)throw new Error('roster_image_too_large');
+    let width,height;
+    if(bytes.length>=24&&bytes.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10]))&&bytes.toString('ascii',12,16)==='IHDR'){
+      width=bytes.readUInt32BE(16);height=bytes.readUInt32BE(20);
+    }else if(bytes[0]===255&&bytes[1]===216){
+      let i=2;
+      while(i+4<=bytes.length){
+        if(bytes[i++]!==255)break;
+        while(bytes[i]===255)i++;
+        const marker=bytes[i++];
+        if(marker===217||marker===218)break;
+        if(marker===1||(marker>=208&&marker<=215))continue;
+        if(i+2>bytes.length)break;
+        const length=bytes.readUInt16BE(i);
+        if(length<2||i+length>bytes.length)break;
+        if([192,193,194,195,197,198,199,201,202,203,205,206,207].includes(marker)&&length>=8){
+          height=bytes.readUInt16BE(i+3);width=bytes.readUInt16BE(i+5);break;
+        }
+        i+=length;
+      }
+    }
+    if(!width||!height)throw new Error('invalid_roster_image_dimensions');
+    if(width*height>25000000)throw new Error('roster_raster_too_large');
+    const decoded=await canvasModule.loadImage(bytes);
+    if(decoded.width!==width||decoded.height!==height)throw new Error('roster_image_coordinate_mismatch');
+    const canvas=canvasModule.createCanvas(width,height);
+    const ctx=canvas.getContext('2d');
+    ctx.drawImage(decoded,0,0);
+    return ctx.getImageData(0,0,width,height);
+  }
   if(typeof createImageBitmap!=='function'||typeof OffscreenCanvas!=='function')throw new Error('roster_pixel_decoder_unavailable');
   const blob=image instanceof Blob?image:await (await fetch(image)).blob();
   const bitmap=await createImageBitmap(blob);
